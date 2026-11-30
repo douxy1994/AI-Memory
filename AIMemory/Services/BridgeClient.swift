@@ -511,14 +511,33 @@ final class BridgeClient: ObservableObject {
         )
     }
 
-    func createHandoff(repoRoot: String, fromAgent: String, toAgent: String,
-                       goalHint: String? = nil, targetProfile: String? = nil) async throws -> HandoffPacket {
+    func createHandoff(
+        repoRoot: String,
+        fromAgent: String,
+        toAgent: String,
+        goalHint: String? = nil,
+        targetProfile: String? = nil,
+        conversationID: String? = nil
+    ) async throws -> HandoffPacket {
         try await nativeConversations.createHandoff(
             repoRoot: repoRoot,
             fromAgent: fromAgent,
             toAgent: toAgent,
             goalHint: goalHint,
-            targetProfile: targetProfile
+            targetProfile: targetProfile,
+            conversationID: conversationID
+        )
+    }
+
+    func exportHandoffMarkdown(
+        handoff: HandoffPacket,
+        projectDirectory: String? = nil,
+        resumeCommand: String? = nil
+    ) async throws -> ExportedHandoffPrompt {
+        try await nativeConversations.exportHandoffMarkdown(
+            handoff: handoff,
+            projectDirectory: projectDirectory,
+            resumeCommand: resumeCommand
         )
     }
 
@@ -592,6 +611,7 @@ final class BridgeClient: ObservableObject {
             "database": DataPaths.dbURL.path,
             "settings": DataPaths.settingsURL.path,
             "trash_dir": DataPaths.trashDir.path,
+            "handoffs_dir": DataPaths.handoffsDir.path,
             "cache_dir": DataPaths.cacheDir.path,
         ]
     }

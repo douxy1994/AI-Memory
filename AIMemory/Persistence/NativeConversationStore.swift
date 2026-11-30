@@ -21,10 +21,26 @@ actor NativeConversationStore {
     /// System scratch workspaces are not user projects. Keep existing rows for
     /// recovery/direct access, but omit them from the default history surfaces.
     nonisolated static func isTemporaryProject(_ path: String) -> Bool {
-        let path = (path.replacingOccurrences(of: "\\", with: "/") as NSString).standardizingPath
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        var normalized = trimmed.replacingOccurrences(of: "\\", with: "/")
+        if normalized.count >= 8, normalized.prefix(8).lowercased() == "//?/unc/" {
+            normalized = "//" + String(normalized.dropFirst(8))
+        } else if normalized.hasPrefix("//?/") {
+            normalized = String(normalized.dropFirst(4))
+        }
+        if normalized.range(of: #"^[a-zA-Z]:/"#, options: .regularExpression) != nil {
+            let lower = (normalized as NSString).standardizingPath.lowercased()
+            return lower.range(of: #"^[a-z]:/windows/temp(/|$)"#, options: .regularExpression) != nil
+                || lower.range(
+                    of: #"^[a-z]:/users/[^/]+/appdata/local/temp(/|$)"#,
+                    options: .regularExpression
+                ) != nil
+        }
+        let posix = (normalized as NSString).standardizingPath
         let roots = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp",
                      "/var/folders", "/private/var/folders"]
-        return roots.contains { path == $0 || path.hasPrefix($0 + "/") }
+        return roots.contains { posix == $0 || posix.hasPrefix($0 + "/") }
     }
 
     private let databaseURL: URL
@@ -45,6 +61,7 @@ actor NativeConversationStore {
             .claude: [home.appendingPathComponent(".claude/projects")],
             .codex: [
                 home.appendingPathComponent(".codex/state_5.sqlite"),
+                home.appendingPathComponent(".codex/thread_history_1.sqlite"),
                 home.appendingPathComponent(".codex/sessions"),
             ],
             .gemini: [home.appendingPathComponent(".gemini")],
@@ -750,6 +767,10 @@ actor NativeConversationStore {
         toAgent: String,
         targetProfile: String?
     ) throws -> HandoffPacket {
+        let normalizedToAgent = toAgent.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalizedToAgent.isEmpty else {
+            throw NativeConversationStoreError.database("目标 Agent 不能为空。")
+        }
         guard let checkpoint = try query(
             """
             SELECT cp.repo_id, r.repo_root, cp.conversation_id,
@@ -779,35 +800,46 @@ actor NativeConversationStore {
         let conversationID = checkpoint["conversation_id"] as? String ?? ""
         let sourceAgent = checkpoint["source_agent"] as? String ?? ""
         let summary = checkpoint["summary"] as? String ?? ""
-        let resumeCommand = checkpoint["resume_command"] as? String ?? ""
+        let resumeCommand = (checkpoint["resume_command"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         let handoffID = UUID().uuidString
         let now = ISO8601DateFormatter().string(from: Date())
+        let (rawConvID, strippedConvID) = Self.conversationIDPair(
+            conversationID,
+            sourceAgent: sourceAgent
+        )
         let keyFiles = try query(
             """
             SELECT DISTINCT path
             FROM file_changes
-            WHERE conversation_id = ?
+            WHERE conversation_id IN (?, ?)
             ORDER BY timestamp DESC
-            LIMIT 5;
+            LIMIT 12;
             """,
-            bindings: [.text(conversationID)]
+            bindings: [.text(rawConvID), .text(strippedConvID)]
         ).compactMap { $0["path"] as? String }
-        var commands = try query(
+        let commands = try query(
             """
             SELECT value
             FROM approved_memories
-            WHERE repo_id = ? AND status = 'active' AND kind = 'command'
+            WHERE repo_id = ? AND status IN ('active', 'approved') AND kind = 'command'
             ORDER BY updated_at DESC
-            LIMIT 3;
+            LIMIT 10;
             """,
             bindings: [.text(repoID)]
         ).compactMap { $0["value"] as? String }
-        if !resumeCommand.isEmpty, !commands.contains(resumeCommand) {
-            commands.insert(resumeCommand, at: 0)
+        var done = try recentMessageHighlights(
+            rawConversationID: rawConvID,
+            strippedConversationID: strippedConvID
+        )
+        if done.isEmpty, !summary.collapsedSingleLine.isEmpty {
+            done = ["已从 \(sourceAgent) checkpoint 固化上下文：\(summary.collapsedSingleLine)"]
         }
-        let done = ["已从 \(sourceAgent) checkpoint 固化上下文：\(summary)"]
-        var next = [summary]
-        if !resumeCommand.isEmpty { next.append("Resume with: \(resumeCommand)") }
+        var next: [String] = []
+        if !resumeCommand.isEmpty {
+            next.append("如需在原工具继续，可运行：\(resumeCommand)")
+        }
+        next.append("在目标 Agent（\(normalizedToAgent)）中打开同一项目目录，结合上述进展与涉及文件继续任务。")
         try executeTransaction([
             (
                 """
@@ -822,7 +854,7 @@ actor NativeConversationStore {
                 """,
                 [
                     .text(handoffID), .text(repoID), .text(sourceAgent),
-                    .text(toAgent), .text(summary), .text(Self.jsonString(done)),
+                    .text(normalizedToAgent), .text(summary), .text(Self.jsonString(done)),
                     .text(Self.jsonString(next)), .text(Self.jsonString(keyFiles)),
                     .text(Self.jsonString(commands)), .text(now),
                     .text(targetProfile ?? ""), .text(checkpointID),
@@ -845,6 +877,11 @@ actor NativeConversationStore {
                 "checkpoint 恢复后无法读取 handoff。"
             )
         }
+        _ = try? exportHandoffMarkdown(
+            handoff: handoff,
+            projectDirectory: repoRoot,
+            resumeCommand: resumeCommand.isEmpty ? nil : resumeCommand
+        )
         return handoff
     }
 
@@ -1466,58 +1503,195 @@ actor NativeConversationStore {
         return checkpoint
     }
 
+    private var handoffsDirectory: URL {
+        if databaseURL.standardizedFileURL == DataPaths.dbURL.standardizedFileURL {
+            return DataPaths.handoffsDir
+        }
+        return databaseURL.deletingLastPathComponent()
+            .appendingPathComponent("handoffs", isDirectory: true)
+    }
+
+    nonisolated private static func conversationIDPair(
+        _ conversationID: String,
+        sourceAgent: String
+    ) -> (String, String) {
+        let trimmed = conversationID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "\(sourceAgent.lowercased()):"
+        if trimmed.lowercased().hasPrefix(prefix) {
+            return (trimmed, String(trimmed.dropFirst(prefix.count)))
+        }
+        for agent in AgentKind.allCases {
+            let candidatePrefix = "\(agent.rawValue):"
+            if trimmed.lowercased().hasPrefix(candidatePrefix) {
+                return (trimmed, String(trimmed.dropFirst(candidatePrefix.count)))
+            }
+        }
+        return (trimmed, trimmed)
+    }
+
+    private func recentMessageHighlights(
+        rawConversationID: String,
+        strippedConversationID: String
+    ) throws -> [String] {
+        guard !rawConversationID.isEmpty else { return [] }
+        let rows = try query(
+            """
+            SELECT role, content
+            FROM messages
+            WHERE conversation_id IN (?, ?) AND length(trim(content)) > 0
+            ORDER BY timestamp DESC, rowid DESC
+            LIMIT 6;
+            """,
+            bindings: [.text(rawConversationID), .text(strippedConversationID)]
+        )
+        var items: [String] = []
+        for row in rows {
+            let role = (row["role"] as? String ?? "").lowercased()
+            let text = (row["content"] as? String ?? "").collapsedSingleLine
+            guard !text.isEmpty else { continue }
+            let prefix = role == "user" ? "用户：" : "助手："
+            let snippet = text.count <= 180 ? text : String(text.prefix(180)) + "…"
+            items.append(prefix + snippet)
+        }
+        items.reverse()
+        return items
+    }
+
     func createHandoff(
         repoRoot: String,
         fromAgent: String,
         toAgent: String,
         goalHint: String?,
-        targetProfile: String?
+        targetProfile: String?,
+        conversationID: String? = nil
     ) throws -> HandoffPacket {
+        let normalizedToAgent = toAgent.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalizedToAgent.isEmpty else {
+            throw NativeConversationStoreError.database("目标 Agent 不能为空。")
+        }
         let repoID = try ensureRepoID(repoRoot: repoRoot)
         let handoffID = UUID().uuidString
         let now = ISO8601DateFormatter().string(from: Date())
-        let goal: String
-        if let goalHint, !goalHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            goal = goalHint
-        } else {
-            goal = try query(
+
+        let sourceRow: [String: Any]?
+        if let conversationID, !conversationID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let (_, stripped) = Self.conversationIDPair(conversationID, sourceAgent: fromAgent)
+            sourceRow = try query(
                 """
-                SELECT COALESCE(summary, '') AS summary
+                SELECT conversation_id, source_agent, COALESCE(summary, '') AS summary
                 FROM conversations
-                WHERE repo_id = ?
+                WHERE conversation_id IN (?, ?) OR source_conversation_id IN (?, ?)
                 ORDER BY updated_at DESC
                 LIMIT 1;
                 """,
-                bindings: [.text(repoID)]
-            ).first?["summary"] as? String ?? ""
+                bindings: [.text(conversationID), .text(stripped), .text(conversationID), .text(stripped)]
+            ).first
+        } else {
+            sourceRow = try query(
+                """
+                SELECT conversation_id, source_agent, COALESCE(summary, '') AS summary
+                FROM conversations
+                WHERE repo_id = ?
+                ORDER BY CASE WHEN lower(source_agent) = lower(?) THEN 0 ELSE 1 END,
+                         updated_at DESC
+                LIMIT 1;
+                """,
+                bindings: [.text(repoID), .text(fromAgent)]
+            ).first
         }
-        let keyFiles = try query(
-            """
-            SELECT DISTINCT f.path
-            FROM file_changes f
-            JOIN conversations c ON c.conversation_id = f.conversation_id
-            WHERE c.repo_id = ?
-            ORDER BY f.timestamp DESC
-            LIMIT 12;
-            """,
-            bindings: [.text(repoID)]
-        ).compactMap { $0["path"] as? String }
+
+        let resolvedConvID = sourceRow?["conversation_id"] as? String ?? ""
+        let resolvedFromAgent = (sourceRow?["source_agent"] as? String).flatMap {
+            $0.isEmpty ? nil : $0
+        } ?? fromAgent
+        let sourceSummary = (sourceRow?["summary"] as? String ?? "").collapsedSingleLine
+
+        let goal: String
+        if let goalHint, !goalHint.collapsedSingleLine.isEmpty {
+            goal = goalHint.collapsedSingleLine
+        } else if !sourceSummary.isEmpty {
+            goal = sourceSummary
+        } else {
+            let leaf = (repoRoot.trimmingCharacters(in: .init(charactersIn: "/")) as NSString)
+                .lastPathComponent
+            goal = leaf.isEmpty ? repoRoot : leaf
+        }
+
+        let (rawConvID, strippedConvID) = Self.conversationIDPair(
+            resolvedConvID,
+            sourceAgent: resolvedFromAgent
+        )
+        var keyFiles: [String] = []
+        if !resolvedConvID.isEmpty {
+            keyFiles = try query(
+                """
+                SELECT DISTINCT path
+                FROM file_changes
+                WHERE conversation_id IN (?, ?)
+                ORDER BY timestamp DESC
+                LIMIT 12;
+                """,
+                bindings: [.text(rawConvID), .text(strippedConvID)]
+            ).compactMap { $0["path"] as? String }
+        }
+        if keyFiles.isEmpty {
+            keyFiles = try query(
+                """
+                SELECT DISTINCT f.path
+                FROM file_changes f
+                JOIN conversations c ON c.conversation_id = f.conversation_id
+                WHERE c.repo_id = ?
+                ORDER BY f.timestamp DESC
+                LIMIT 12;
+                """,
+                bindings: [.text(repoID)]
+            ).compactMap { $0["path"] as? String }
+        }
+
         let commands = try query(
             """
             SELECT value
             FROM approved_memories
-            WHERE repo_id = ? AND status = 'active' AND kind = 'command'
+            WHERE repo_id = ? AND status IN ('active', 'approved') AND kind = 'command'
             ORDER BY updated_at DESC
             LIMIT 10;
             """,
             bindings: [.text(repoID)]
         ).compactMap { $0["value"] as? String }
-        let encodeArray: ([String]) -> String = {
-            let data = try? JSONSerialization.data(withJSONObject: $0)
-            return data.flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+
+        let doneItems = try recentMessageHighlights(
+            rawConversationID: rawConvID,
+            strippedConversationID: strippedConvID
+        )
+        let resolvedResumeCommand = resolvedConvID.isEmpty
+            ? nil
+            : Self.resumeCommand(agent: resolvedFromAgent, id: strippedConvID)
+        var nextItems: [String] = []
+        if let resolvedResumeCommand, !resolvedResumeCommand.isEmpty {
+            nextItems.append("如需在原工具继续，可运行：\(resolvedResumeCommand)")
         }
-        try executeTransaction([
-            (
+        nextItems.append("在目标 Agent（\(normalizedToAgent)）中打开同一项目目录，结合上述进展与涉及文件继续任务。")
+
+        var statements: [(String, [Binding])] = []
+        let linkedCheckpointID: String?
+        if !resolvedConvID.isEmpty {
+            let cpID = UUID().uuidString
+            linkedCheckpointID = cpID
+            statements.append((
+                """
+                INSERT INTO checkpoints(
+                  checkpoint_id, repo_id, conversation_id, source_agent,
+                  status, summary, resume_command, metadata_json,
+                  handoff_id, created_at
+                ) VALUES(?, ?, ?, ?, 'promoted', ?, ?, '{"capture":"handoff"}', ?, ?);
+                """,
+                [
+                    .text(cpID), .text(repoID), .text(strippedConvID),
+                    .text(resolvedFromAgent), .text(goal),
+                    .text(resolvedResumeCommand ?? ""), .text(handoffID), .text(now),
+                ]
+            ))
+            statements.append((
                 """
                 INSERT INTO handoff_packets(
                   handoff_id, repo_id, from_agent, to_agent, current_goal,
@@ -1525,22 +1699,162 @@ actor NativeConversationStore {
                   related_memories_json, related_episodes_json, created_at,
                   status, target_profile, checkpoint_id,
                   compression_strategy, consumed_at, consumed_by
-                ) VALUES(?, ?, ?, ?, ?, '[]', '[]', ?, ?, '[]', '[]', ?,
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?,
+                         'draft', ?, ?, 'source-backed', NULL, NULL);
+                """,
+                [
+                    .text(handoffID), .text(repoID), .text(resolvedFromAgent),
+                    .text(normalizedToAgent), .text(goal),
+                    .text(Self.jsonString(doneItems)), .text(Self.jsonString(nextItems)),
+                    .text(Self.jsonString(keyFiles)), .text(Self.jsonString(commands)),
+                    .text(now), .text(targetProfile ?? ""), .text(cpID),
+                ]
+            ))
+        } else {
+            linkedCheckpointID = nil
+            statements.append((
+                """
+                INSERT INTO handoff_packets(
+                  handoff_id, repo_id, from_agent, to_agent, current_goal,
+                  done_json, next_json, key_files_json, commands_json,
+                  related_memories_json, related_episodes_json, created_at,
+                  status, target_profile, checkpoint_id,
+                  compression_strategy, consumed_at, consumed_by
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?,
                          'draft', ?, NULL, 'source-backed', NULL, NULL);
                 """,
                 [
-                    .text(handoffID), .text(repoID), .text(fromAgent), .text(toAgent),
-                    .text(goal), .text(encodeArray(keyFiles)), .text(encodeArray(commands)),
+                    .text(handoffID), .text(repoID), .text(resolvedFromAgent),
+                    .text(normalizedToAgent), .text(goal),
+                    .text(Self.jsonString(doneItems)), .text(Self.jsonString(nextItems)),
+                    .text(Self.jsonString(keyFiles)), .text(Self.jsonString(commands)),
                     .text(now), .text(targetProfile ?? ""),
                 ]
-            ),
-        ])
+            ))
+        }
+        _ = linkedCheckpointID
+        try executeTransaction(statements)
         guard let handoff = try listHandoffs(repoRoot: repoRoot).first(
             where: { $0.handoffID == handoffID }
         ) else {
             throw NativeConversationStoreError.database("handoff 写入后无法读取。")
         }
+        _ = try? exportHandoffMarkdown(
+            handoff: handoff,
+            projectDirectory: repoRoot,
+            resumeCommand: resolvedResumeCommand
+        )
         return handoff
+    }
+
+    func exportHandoffMarkdown(
+        handoff: HandoffPacket,
+        projectDirectory: String? = nil,
+        resumeCommand: String? = nil
+    ) throws -> ExportedHandoffPrompt {
+        var resolvedProject = projectDirectory?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if resolvedProject?.isEmpty != false {
+            resolvedProject = handoff.repoRoot?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if resolvedProject?.isEmpty != false {
+            resolvedProject = try query(
+                """
+                SELECT r.repo_root
+                FROM handoff_packets hp
+                JOIN repos r ON r.repo_id = hp.repo_id
+                WHERE hp.handoff_id = ?
+                LIMIT 1;
+                """,
+                bindings: [.text(handoff.handoffID)]
+            ).first?["repo_root"] as? String
+        }
+
+        var resolvedResume = resumeCommand?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if resolvedResume?.isEmpty != false,
+           let checkpointID = handoff.checkpointID,
+           !checkpointID.isEmpty {
+            resolvedResume = (try query(
+                """
+                SELECT resume_command
+                FROM checkpoints
+                WHERE checkpoint_id = ?
+                LIMIT 1;
+                """,
+                bindings: [.text(checkpointID)]
+            ).first?["resume_command"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        let markdown = Self.buildHandoffMarkdown(
+            handoff: handoff,
+            projectDirectory: resolvedProject,
+            resumeCommand: resolvedResume
+        )
+        let dir = handoffsDirectory
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let shortID = String(handoff.handoffID.prefix(8))
+        let existing = (try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ))?.first {
+            $0.lastPathComponent.hasPrefix("handoff-")
+                && $0.lastPathComponent.hasSuffix("-\(shortID).md")
+        }
+        let fileURL: URL
+        if let existing {
+            fileURL = existing
+        } else {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            let stamp = formatter.string(from: Date())
+            fileURL = dir.appendingPathComponent("handoff-\(stamp)-\(shortID).md")
+        }
+        try Data(markdown.utf8).write(to: fileURL, options: .atomic)
+        return ExportedHandoffPrompt(fileURL: fileURL, markdown: markdown)
+    }
+
+    nonisolated static func buildHandoffMarkdown(
+        handoff: HandoffPacket,
+        projectDirectory: String? = nil,
+        resumeCommand: String? = nil
+    ) -> String {
+        let goal = handoff.currentGoal.collapsedSingleLine.isEmpty
+            ? handoff.handoffID
+            : handoff.currentGoal.collapsedSingleLine
+        var lines: [String] = [
+            "请基于以下来自 AI Memory 的交接包继续当前任务：",
+            "",
+            "# \(goal)",
+            "",
+            "- **交接路径**：\(handoff.fromAgent) → \(handoff.toAgent)",
+        ]
+        if let projectDirectory, !projectDirectory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            lines.append("- **项目目录**：`\(projectDirectory)`")
+        }
+        if let resumeCommand, !resumeCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            lines.append("- **原工具恢复命令**：`\(resumeCommand)`")
+        }
+        if let createdAt = handoff.createdAt, !createdAt.isEmpty {
+            lines.append("- **创建时间**：\(createdAt)")
+        }
+
+        func appendSection(_ heading: String, items: [String], code: Bool = false) {
+            guard !items.isEmpty else { return }
+            lines.append("")
+            lines.append("## \(heading)")
+            for item in items {
+                lines.append(code ? "- `\(item)`" : "- \(item)")
+            }
+        }
+
+        appendSection("最近进展与对话摘要", items: handoff.doneItems)
+        appendSection("建议下一步", items: handoff.nextItems)
+        appendSection("涉及文件", items: handoff.keyFiles, code: true)
+        appendSection("相关命令", items: handoff.usefulCommands, code: true)
+
+        return lines.joined(separator: "\n") + "\n"
     }
 
     func rebuildWiki(repoRoot: String) throws -> [WikiPage] {
@@ -1875,7 +2189,8 @@ actor NativeConversationStore {
     }
 
     private static func jsonString(_ value: Any) -> String {
-        guard let data = try? JSONSerialization.data(withJSONObject: value),
+        guard JSONSerialization.isValidJSONObject(value),
+              let data = try? JSONSerialization.data(withJSONObject: value),
               let string = String(data: data, encoding: .utf8) else { return "[]" }
         return string
     }

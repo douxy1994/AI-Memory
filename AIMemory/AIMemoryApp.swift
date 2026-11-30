@@ -240,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func startBootstrap() {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         guard bootstrapTask == nil else { return }
         bootstrapTask = Task { await bootstrap() }
     }

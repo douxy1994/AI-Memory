@@ -651,6 +651,87 @@ final class NativeConversationStoreTests: XCTestCase {
     private static func storedInputLength(_ databaseURL: URL) throws -> Int {
         try storedInput(databaseURL, toolCallID: "tool-1").utf8.count
     }
+
+    func testHandoffCreationBuildsRichSummaryExportsMarkdownAndUpdatesStatus() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NativeHandoffExport-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("aimemory.db")
+        var database: NativeDatabase? = try NativeDatabase(url: databaseURL)
+        _ = try await database?.currentSchemaVersion()
+        database = nil
+
+        let store = NativeConversationStore(databaseURL: databaseURL, home: root)
+        try await store.upsertConversation(
+            ConversationDetail(
+                id: "conv-handoff-1",
+                sourceAgent: "codex",
+                projectDir: "/workspace/handoff-project",
+                createdAt: "2026-11-30T08:00:00Z",
+                updatedAt: "2026-11-30T08:05:00Z",
+                summary: "Fix Codex zst\n\nimport & handoff UX",
+                storagePath: "/workspace/rollout.jsonl",
+                resumeCommand: "codex resume conv-handoff-1",
+                messages: [
+                    ConversationMessage(
+                        id: "m1",
+                        timestamp: "2026-11-30T08:01:00Z",
+                        role: "user",
+                        content: "Please fix Codex zst history import",
+                        toolCalls: [],
+                        metadata: [:]
+                    ),
+                    ConversationMessage(
+                        id: "m2",
+                        timestamp: "2026-11-30T08:03:00Z",
+                        role: "assistant",
+                        content: "Updated NativeHistoryImporter to read thread_history_1.sqlite.",
+                        toolCalls: [],
+                        metadata: [:]
+                    ),
+                ],
+                fileChanges: [
+                    FileChange(
+                        path: "/workspace/handoff-project/NativeHistoryImporter.swift",
+                        changeType: "modified",
+                        timestamp: "2026-11-30T08:03:00Z",
+                        messageId: "m2"
+                    ),
+                ]
+            )
+        )
+
+        let handoff = try await store.createHandoff(
+            repoRoot: "/workspace/handoff-project",
+            fromAgent: "codex",
+            toAgent: "Claude",
+            goalHint: "Fix Codex zst\n\nimport & handoff UX",
+            targetProfile: nil,
+            conversationID: "conv-handoff-1"
+        )
+
+        XCTAssertEqual(handoff.toAgent, "claude")
+        XCTAssertEqual(handoff.currentGoal, "Fix Codex zst import & handoff UX")
+        XCTAssertEqual(handoff.statusLabel, "待接手")
+        XCTAssertEqual(handoff.doneItems.count, 2)
+        XCTAssertTrue(handoff.doneItems[0].hasPrefix("用户：Please fix Codex zst history import"))
+        XCTAssertTrue(handoff.doneItems[1].hasPrefix("助手：Updated NativeHistoryImporter"))
+        XCTAssertEqual(handoff.nextItems.count, 2)
+        XCTAssertTrue(handoff.nextItems[0].contains("codex resume conv-handoff-1"))
+        XCTAssertEqual(handoff.keyFiles, ["/workspace/handoff-project/NativeHistoryImporter.swift"])
+        XCTAssertNotNil(handoff.checkpointID)
+
+        let exported = try await store.exportHandoffMarkdown(handoff: handoff)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: exported.fileURL.path))
+        XCTAssertTrue(exported.markdown.contains("请基于以下来自 AI Memory 的交接包继续当前任务："))
+        XCTAssertTrue(exported.markdown.contains("## 最近进展与对话摘要"))
+        XCTAssertTrue(exported.markdown.contains("`codex resume conv-handoff-1`"))
+
+        try await store.markHandoffConsumed(id: handoff.handoffID)
+        let updated = try await store.listHandoffs(repoRoot: "/workspace/handoff-project").first
+        XCTAssertEqual(updated?.statusLabel, "已接手归档")
+        XCTAssertEqual(updated?.isConsumed, true)
+    }
 }
 
 private func XCTAssertThrowsErrorAsync(

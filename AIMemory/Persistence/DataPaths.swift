@@ -17,6 +17,7 @@ enum DataPaths {
     static var dbURL: URL { supportDir.appendingPathComponent("aimemory.db") }
     static var settingsURL: URL { supportDir.appendingPathComponent("settings.json") }
     static var trashDir: URL { supportDir.appendingPathComponent("trash", isDirectory: true) }
+    static var handoffsDir: URL { supportDir.appendingPathComponent("handoffs", isDirectory: true) }
 
     /// `~/Library/Caches/com.aimemory.app/`
     static var cacheDir: URL {

@@ -12,6 +12,7 @@ struct ConversationDetailView: View {
     @ObservedObject var store: AppStore
     @State private var showTrashConfirm = false
     @State private var showMigrate = false
+    @State private var handoffTarget: AgentKind = .claude
 
     var body: some View {
         Group {
@@ -95,9 +96,11 @@ struct ConversationDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(detail.displayTitle)
                 .font(Theme.appFont(size: 18, weight: .semibold))
-                .lineLimit(3)
+                .lineLimit(2)
+                .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .help(detail.rawTitle)
             // Action chips wrap to their own row so a long title doesn't
             // starve them of width.
             ActionFlowLayout(spacing: 6) {
@@ -116,19 +119,52 @@ struct ConversationDetailView: View {
                 chipButton("检查点", "checkmark.seal") {
                     Task { await store.createCheckpointForSelectedConversation() }
                 }
+                chipButton("交接包", "arrowshape.turn.up.right") {
+                    Task {
+                        await store.createHandoff(
+                            toAgent: effectiveHandoffTarget(for: detail),
+                            forConversation: detail
+                        )
+                    }
+                }
                 chipButton("记忆", "sidebar.right") {
                     store.toggleMemoryDrawer()
                 }
             }
-            if let summary = detail.summary, !summary.isEmpty {
-                Text(summary)
-                    .font(Theme.appFont(size: 12))
-                    .foregroundStyle(Theme.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
         .surfaceCard()
+        .onAppear {
+            syncDefaultHandoffTarget(for: detail)
+        }
+        .onChange(of: detail.id) { _, _ in
+            syncDefaultHandoffTarget(for: detail)
+        }
+    }
+
+    private func handoffCandidateTargets(for detail: ConversationDetail) -> [AgentKind] {
+        let installed = store.sources.compactMap(\.agentKind)
+        return installed.isEmpty ? AgentKind.allCases : installed
+    }
+
+    private func effectiveHandoffTarget(for detail: ConversationDetail) -> AgentKind {
+        let candidates = handoffCandidateTargets(for: detail)
+        if candidates.contains(handoffTarget) {
+            return handoffTarget
+        }
+        return candidates.first(where: { $0.rawValue != detail.sourceAgent })
+            ?? candidates.first
+            ?? .claude
+    }
+
+    private func syncDefaultHandoffTarget(for detail: ConversationDetail) {
+        let candidates = handoffCandidateTargets(for: detail)
+        if !candidates.contains(handoffTarget) || handoffTarget.rawValue == detail.sourceAgent {
+            if let other = candidates.first(where: { $0.rawValue != detail.sourceAgent }) {
+                handoffTarget = other
+            } else if let first = candidates.first {
+                handoffTarget = first
+            }
+        }
     }
 
     private func chipButton(_ label: String, _ icon: String, action: @escaping () -> Void) -> some View {
@@ -253,12 +289,47 @@ struct ConversationDetailView: View {
                             .font(Theme.appFont(size: 10, design: .monospaced))
                             .foregroundStyle(Theme.secondaryText)
                             .lineLimit(3)
+                            .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Agent 交接")
+                        .font(Theme.appFont(size: 13, weight: .semibold))
+                    Text("把当前对话整理成一份交接提示词（保存为 .md 文件），可直接复制粘贴给另一个 AI 工具继续做。")
+                        .font(Theme.appFont(size: 10))
+                        .foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Picker("目标 Agent", selection: $handoffTarget) {
+                        ForEach(handoffCandidateTargets(for: detail)) { agent in
+                            Text(agent.label).tag(agent)
+                        }
+                    }
+                    .labelsHidden()
+                    Button {
+                        Task {
+                            await store.createHandoff(
+                                toAgent: effectiveHandoffTarget(for: detail),
+                                forConversation: detail
+                            )
+                        }
+                    } label: {
+                        Label("创建交接包", systemImage: "arrowshape.turn.up.right")
+                            .font(Theme.appFont(size: 11, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .adaptiveGlassButtonStyle(prominent: true)
+                    .controlSize(.small)
+                }
+                .padding(10)
+                .background(Theme.surface)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
                 Spacer()
             }
             .padding(14)
+            .padding(.bottom, 76)
         }
     }
 
@@ -479,9 +550,21 @@ private struct ActionFlowLayout: Layout {
 
 private extension ConversationDetail {
     var displayTitle: String {
-        if let summary, !summary.isEmpty { return String(summary.prefix(100)) }
+        if let summary {
+            let collapsed = summary.collapsedSingleLine
+            if !collapsed.isEmpty {
+                return collapsed
+            }
+        }
         let leaf = (projectDir.trimmingCharacters(in: .init(charactersIn: "/")) as NSString).lastPathComponent
         return leaf.isEmpty ? id : leaf
+    }
+
+    var rawTitle: String {
+        if let summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return displayTitle
     }
 }
 

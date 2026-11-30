@@ -84,6 +84,10 @@ struct RootView: View {
             }
         }
         .environment(\.locale, store.interfaceLocale)
+        .sheet(item: $store.presentedHandoffSheet) { prompt in
+            HandoffDetailSheet(prompt: prompt, store: store)
+                .environment(\.locale, store.interfaceLocale)
+        }
         .onReceive(
             NotificationCenter.default.publisher(for: .requestOpenAboutWindow)
         ) { _ in

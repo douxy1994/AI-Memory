@@ -2,6 +2,7 @@
 // Copyright © 2026 douxy1994
 // SPDX-License-Identifier: AGPL-3.0-only
 //
+import AppKit
 import Foundation
 import Combine
 
@@ -89,6 +90,7 @@ final class AppStore: ObservableObject {
 
     @Published private(set) var memoryLoading: Bool = false
     @Published private(set) var reviewingCandidateIDs: Set<String> = []
+    @Published var presentedHandoffSheet: PresentedHandoffPrompt?
 
     private var listRequestIDs: [AgentKind: Int] = [:]
     private var detailRequestID = 0
@@ -130,7 +132,9 @@ final class AppStore: ObservableObject {
         // Open once to apply idempotent schema migrations, then close. Keeping
         // a long-lived connection would prevent atomic database replacement
         // during a ChatMem import.
-        _ = try? NativeDatabase()
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            _ = try? NativeDatabase()
+        }
     }
 
     // MARK: - Bootstrap
@@ -752,13 +756,24 @@ final class AppStore: ObservableObject {
         targetProfile: String? = nil
     ) async {
         do {
-            _ = try await client.resumeFromCheckpoint(
+            let handoff = try await client.resumeFromCheckpoint(
                 checkpointID: checkpoint.checkpointID,
                 toAgent: toAgent.rawValue,
                 targetProfile: targetProfile
             )
+            let exported = try await client.exportHandoffMarkdown(
+                handoff: handoff,
+                projectDirectory: checkpoint.repoRoot ?? activeRepoRoot,
+                resumeCommand: checkpoint.resumeCommand
+            )
             await loadRepoMemory(repoRoot: activeRepoRoot)
-            flash("检查点已提升为 \(toAgent.label) 交接包。")
+            presentedHandoffSheet = PresentedHandoffPrompt(
+                title: "交接包已创建（目标：\(toAgent.label)）",
+                handoff: handoff,
+                fileURL: exported.fileURL,
+                markdown: exported.markdown
+            )
+            flash("已生成发往 \(toAgent.label) 的交接包。")
         } catch {
             bannerError = "恢复检查点失败：\(error.localizedDescription)"
         }
@@ -789,27 +804,120 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func createHandoff(toAgent: AgentKind, targetProfile: String? = nil) async {
+    func createHandoff(
+        toAgent: AgentKind,
+        targetProfile: String? = nil,
+        forConversation detailOverride: ConversationDetail? = nil
+    ) async {
         do {
-            _ = try await client.createHandoff(
-                repoRoot: activeRepoRoot,
-                fromAgent: selectedAgent.rawValue,
+            let detail = detailOverride ?? selectedConversation
+            let effectiveRepo = detail.flatMap {
+                $0.projectDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? nil : $0.projectDir
+            } ?? activeRepoRoot
+            if activeRepoRoot != effectiveRepo {
+                activeRepoRoot = effectiveRepo
+            }
+            let handoff = try await client.createHandoff(
+                repoRoot: effectiveRepo,
+                fromAgent: detail?.sourceAgent ?? selectedAgent.rawValue,
                 toAgent: toAgent.rawValue,
-                goalHint: selectedConversation?.summary,
-                targetProfile: targetProfile
+                goalHint: detail?.summary,
+                targetProfile: targetProfile,
+                conversationID: detail?.id
             )
-            await loadRepoMemory(repoRoot: activeRepoRoot)
-            flash("已创建发往 \(toAgent.label) 的交接包。")
+            let exported = try await client.exportHandoffMarkdown(
+                handoff: handoff,
+                projectDirectory: effectiveRepo,
+                resumeCommand: detail?.resumeCommand
+            )
+            await loadRepoMemory(repoRoot: effectiveRepo)
+            presentedHandoffSheet = PresentedHandoffPrompt(
+                title: "交接包已创建（目标：\(toAgent.label)）",
+                handoff: handoff,
+                fileURL: exported.fileURL,
+                markdown: exported.markdown
+            )
+            flash("已生成发往 \(toAgent.label) 的交接包。")
         } catch {
             bannerError = "创建交接包失败：\(error.localizedDescription)"
         }
+    }
+
+    func presentHandoffDetails(_ handoff: HandoffPacket) async {
+        do {
+            let exported = try await client.exportHandoffMarkdown(handoff: handoff)
+            presentedHandoffSheet = PresentedHandoffPrompt(
+                title: "交接详情",
+                handoff: handoff,
+                fileURL: exported.fileURL,
+                markdown: exported.markdown
+            )
+        } catch {
+            bannerError = "打开交接详情失败：\(error.localizedDescription)"
+        }
+    }
+
+    func copyHandoffPrompt(_ handoff: HandoffPacket) async {
+        do {
+            let exported = try await client.exportHandoffMarkdown(handoff: handoff)
+            copyHandoffMarkdownText(exported.markdown)
+        } catch {
+            bannerError = "复制交接提示词失败：\(error.localizedDescription)"
+        }
+    }
+
+    func copyHandoffMarkdownText(_ markdown: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(markdown, forType: .string)
+        flash("交接提示词已复制到剪贴板，可直接粘贴给目标 Agent。")
+    }
+
+    func revealHandoffInFinder(_ fileURL: URL) {
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+        } else {
+            NSWorkspace.shared.open(fileURL.deletingLastPathComponent())
+        }
+        flash("已在访达中定位交接包文件。")
+    }
+
+    func openHandoffSource(_ handoff: HandoffPacket) async {
+        if let checkpointID = handoff.checkpointID,
+           let checkpoint = checkpoints.first(where: { $0.checkpointID == checkpointID }) {
+            await openHistoricalConversation(
+                id: checkpoint.conversationID,
+                sourceAgent: checkpoint.sourceAgent
+            )
+            return
+        }
+        let repoRoot = handoff.repoRoot ?? activeRepoRoot
+        let candidates = conversations.values.flatMap { $0 }.filter {
+            $0.projectDir == repoRoot
+        }
+        if let match = candidates.first(where: {
+            $0.sourceAgent.lowercased() == handoff.fromAgent.lowercased()
+        }) ?? candidates.first {
+            if let agent = match.agentKind {
+                selectAgent(agent)
+            }
+            selectConversation(match.id)
+            return
+        }
+        bannerError = "找不到该交接包对应的来源对话。"
     }
 
     func consumeHandoff(_ handoff: HandoffPacket) async {
         do {
             try await client.markHandoffConsumed(handoffID: handoff.handoffID)
             await loadRepoMemory(repoRoot: activeRepoRoot)
-            flash("交接包已标记为已消费。")
+            if let updated = handoffs.first(where: { $0.handoffID == handoff.handoffID }),
+               var currentSheet = presentedHandoffSheet,
+               currentSheet.handoff.handoffID == handoff.handoffID {
+                currentSheet.handoff = updated
+                presentedHandoffSheet = currentSheet
+            }
+            flash("交接包已标记为已接手。")
         } catch {
             bannerError = "更新交接状态失败：\(error.localizedDescription)"
         }

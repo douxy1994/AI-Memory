@@ -226,20 +226,20 @@ struct AboutView: View {
                     .foregroundStyle(Theme.accentStrong)
             }
             releaseItem(
-                "增量同步更可靠",
-                "WebDAV 与本地备份只传输发生变化的内容，并优化大量对话下的数据库读取。"
+                "新版 Codex 历史识别",
+                "支持读取 thread_history_1.sqlite、Zstd 压缩会话 (.jsonl.zst) 与新版 item_completed 事件，自动过滤 subagent。"
             )
             releaseItem(
-                "设置结构更清晰",
-                "同步、数据位置、导入、备份与恢复点已合并到“数据同步与备份”。"
+                "交接包体验重构",
+                "自动提取最近对话要点生成可读 .md 交接提示词，创建后弹窗支持一键复制与在访达中定位。"
             )
             releaseItem(
-                "Agent 覆盖扩展",
-                "支持 \(NativeAgentIntegrationStore.catalogCount) 种主流 Agent 与 CLI 检测；已安装项目优先显示，未安装项目保持关闭。"
+                "工作台与列表精简",
+                "统计卡片一键直达、次要工具面板默认折叠、列表单行标题清理，以及左侧栏底部快捷导航。"
             )
             releaseItem(
-                "主窗口恢复修复",
-                "关闭、隐藏或长时间后台驻留后，Dock 与菜单栏入口都能可靠恢复唯一的主窗口。"
+                "Agent 覆盖与增量同步",
+                "支持 \(NativeAgentIntegrationStore.catalogCount) 种主流 Agent 与 CLI 检测，WebDAV 与本地备份仅传输变化数据。"
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)

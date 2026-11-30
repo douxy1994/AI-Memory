@@ -629,8 +629,8 @@ struct ConversationListRow: View {
                     Text(conv.displayTitle)
                         .font(Theme.appFont(size: 12, weight: .medium))
                         .foregroundStyle(Theme.primaryText)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     if isFavorite {
                         Image(systemName: "star.fill")
                             .font(Theme.appFont(size: 8))
@@ -649,6 +649,7 @@ struct ConversationListRow: View {
                     .truncationMode(.middle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .help(conv.rawTitle)
 
             // Favorite star button (onTapGesture, not Button).
             if let onToggleFavorite {
@@ -691,36 +692,81 @@ struct ConversationListRow: View {
 struct SidebarFooter: View {
     @ObservedObject var store: AppStore
 
+    private let columns = [
+        GridItem(.flexible(), spacing: 6),
+        GridItem(.flexible(), spacing: 6),
+        GridItem(.flexible(), spacing: 6),
+    ]
+
     var body: some View {
-        HStack(spacing: 10) {
-            footerButton("star", "收藏", dest: .favorites, count: store.favoriteConversations.count)
-            footerButton("trash", "回收站", dest: .trash, count: store.trashed.count)
+        LazyVGrid(columns: columns, spacing: 6) {
+            navButton("square.grid.2x2", "工作台", isActive: store.workspace == .workbench) {
+                store.openWorkspace(.workbench)
+            }
+            navButton("clock.arrow.circlepath", "历史", isActive: store.workspace == .history) {
+                store.openWorkspace(.history)
+            }
+            navButton(
+                "arrow.triangle.swap",
+                "记忆交接",
+                isActive: store.memoryDrawerOpen && store.memoryDrawerTab == .continuation
+            ) {
+                store.openMemoryDrawer(tab: .continuation)
+            }
+            navButton(
+                "star",
+                "收藏",
+                isActive: store.workspace == .favorites,
+                count: store.favoriteConversations.count
+            ) {
+                store.openWorkspace(.favorites)
+            }
+            navButton(
+                "trash",
+                "回收站",
+                isActive: store.workspace == .trash,
+                count: store.trashed.count
+            ) {
+                store.openWorkspace(.trash)
+            }
+            navButton("gearshape", "设置", isActive: store.workspace == .settings) {
+                store.openWorkspace(.settings)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
     }
 
-    private func footerButton(_ icon: String, _ label: String,
-                               dest: WorkspaceDestination, count: Int) -> some View {
-        let isActive = store.workspace == dest
-        return HStack(spacing: 6) {
-            Image(systemName: icon).font(Theme.appFont(size: 11))
-            Text(LocalizedStringKey(label)).font(Theme.appFont(size: 11))
-            Spacer(minLength: 4)
-            Text("\(count)")
-                .font(Theme.appFont(size: 9, weight: .semibold))
-                .frame(minWidth: 22)
-                .padding(.vertical, 1)
-                .background(Theme.accent.opacity(0.16))
-                .foregroundStyle(Theme.accentStrong)
-                .clipShape(Capsule())
+    private func navButton(
+        _ icon: String,
+        _ label: String,
+        isActive: Bool,
+        count: Int? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(Theme.appFont(size: 10))
+            Text(LocalizedStringKey(label))
+                .font(Theme.appFont(size: 10, weight: isActive ? .semibold : .regular))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if let count, count > 0 {
+                Text("\(count)")
+                    .font(Theme.appFont(size: 9, weight: .semibold))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Theme.accent.opacity(0.16))
+                    .foregroundStyle(Theme.accentStrong)
+                    .clipShape(Capsule())
+            }
         }
         .frame(maxWidth: .infinity)
         .foregroundStyle(isActive ? Theme.accentStrong : Theme.secondaryText)
-        .padding(.horizontal, 9).padding(.vertical, 6)
-        .background(isActive ? Theme.selected : Color.clear)
-        .clipShape(RoundedRectangle(cornerRadius: 7))
-        .contentShape(RoundedRectangle(cornerRadius: 7))
-        .onTapGesture { store.openWorkspace(dest) }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(isActive ? Theme.selected : Theme.soft.opacity(0.6))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .contentShape(RoundedRectangle(cornerRadius: 6))
+        .onTapGesture(perform: action)
     }
 }

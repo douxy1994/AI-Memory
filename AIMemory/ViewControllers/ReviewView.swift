@@ -23,6 +23,7 @@ struct ReviewView: View {
                 handoffSection
             }
             .padding(Theme.outerPadding)
+            .padding(.bottom, 52)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Theme.appBackground)
@@ -217,10 +218,29 @@ struct ReviewView: View {
             HStack {
                 Text("交接包").font(Theme.appFont(size: 15, weight: .semibold))
                 Spacer()
+                Menu {
+                    ForEach(AgentKind.allCases) { agent in
+                        Button(agent.label) {
+                            Task { await store.createHandoff(toAgent: agent) }
+                        }
+                    }
+                } label: {
+                    Label("创建交接包", systemImage: "plus.circle")
+                        .font(Theme.appFont(size: 11, weight: .medium))
+                }
+                .menuStyle(.borderlessButton)
                 Text("\(store.handoffs.count) 个")
                     .font(Theme.appFont(size: 11))
                     .foregroundStyle(Theme.mutedText)
             }
+            Text("使用说明：点交接包的「复制提示词」直接粘贴给目标 AI 工具的新对话即可接续工作，或点「查看详情」打开本地 .md 文件；接手完成后可点「标记已接手」归档。")
+                .font(Theme.appFont(size: 11))
+                .foregroundStyle(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.accent.opacity(0.10))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
             if store.handoffs.isEmpty {
                 EmptyNote("暂无交接包。")
             } else {

@@ -8,6 +8,7 @@ import SwiftUI
 /// a few recent tasks, and entry points. Mirrors the React app's "工作台".
 struct WorkbenchView: View {
     @ObservedObject var store: AppStore
+    @State private var showMoreTools = false
 
     var body: some View {
         ScrollView {
@@ -16,8 +17,10 @@ struct WorkbenchView: View {
                 metricsGrid
                 recentTasksCard
                 derivedWorkspace
+                moreToolsSection
             }
             .padding(Theme.outerPadding)
+            .padding(.bottom, 32)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Theme.appBackground)
@@ -162,9 +165,16 @@ struct WorkbenchView: View {
             GridItem(.flexible(), spacing: 12),
             GridItem(.flexible(), spacing: 12),
         ], spacing: 12) {
-            MetricTile(icon: "bubble.left.and.bubble.right",
-                       label: "本来源对话",
-                       value: "\(store.currentConversations.count)")
+            Button {
+                store.openWorkspace(.history)
+            } label: {
+                MetricTile(icon: "bubble.left.and.bubble.right",
+                           label: "本来源对话",
+                           value: "\(store.currentConversations.count)",
+                           actionLabel: "打开历史")
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
             Button {
                 Task { await store.loadAllAgentConversations() }
             } label: {
@@ -186,12 +196,12 @@ struct WorkbenchView: View {
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
             Button {
-                store.openWorkspace(.history)
+                store.openMemoryDrawer(tab: .continuation)
             } label: {
-                MetricTile(icon: "checkmark.seal",
-                           label: "检查点",
-                           value: "\(store.checkpoints.count)",
-                           actionLabel: "打开历史")
+                MetricTile(icon: "arrow.triangle.swap",
+                           label: "检查点与交接",
+                           value: "\(store.checkpoints.count + store.handoffs.count)",
+                           actionLabel: "管理交接包")
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
@@ -250,16 +260,7 @@ struct WorkbenchView: View {
 
     private var derivedWorkspace: some View {
         WorkbenchMasonryLayout(minimumColumnWidth: 310, spacing: 12) {
-            workbenchPanel("02", "收藏夹增强", "置顶、备注、标签和继续卡片。") {
-                HStack {
-                    Text("\(store.favoriteConversations.count)")
-                        .font(Theme.appFont(size: 24, weight: .bold))
-                    Text("条收藏").foregroundStyle(Theme.secondaryText)
-                    Spacer()
-                    Button("打开") { store.openWorkspace(.favorites) }
-                }
-            }
-            workbenchPanel("03", "项目时间线", "按项目路径聚合最近活动。") {
+            workbenchPanel("01", "项目时间线", "按项目路径聚合最近活动。") {
                 if store.projectGroups.isEmpty {
                     emptyRow("暂无项目活动")
                 } else {
@@ -270,6 +271,24 @@ struct WorkbenchView: View {
                             conversation: project.conversations.first
                         )
                     }
+                }
+            }
+            workbenchPanel("02", "项目记忆沉淀", "汇总已批准规则、候选记忆和 Wiki 页面。") {
+                HStack {
+                    miniStat(store.approvedMemories.count, "规则")
+                    miniStat(store.pendingCandidates.count, "待确认")
+                    miniStat(store.wikiPages.count, "Wiki")
+                    Spacer()
+                    Button("打开记忆") { store.openMemoryDrawer(tab: .rules) }
+                }
+            }
+            workbenchPanel("03", "收藏夹增强", "置顶、备注、标签和继续卡片。") {
+                HStack {
+                    Text("\(store.favoriteConversations.count)")
+                        .font(Theme.appFont(size: 24, weight: .bold))
+                    Text("条收藏").foregroundStyle(Theme.secondaryText)
+                    Spacer()
+                    Button("打开") { store.openWorkspace(.favorites) }
                 }
             }
             workbenchPanel("04", "跨 agent 接续推荐", "根据最近对话信号给出接续建议。") {
@@ -290,76 +309,80 @@ struct WorkbenchView: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
-            workbenchPanel("05", "项目记忆沉淀", "汇总已批准规则、候选记忆和 Wiki 页面。") {
-                HStack {
-                    miniStat(store.approvedMemories.count, "规则")
-                    miniStat(store.pendingCandidates.count, "待确认")
-                    miniStat(store.wikiPages.count, "Wiki")
-                    Spacer()
-                    Button("打开记忆") { store.openMemoryDrawer(tab: .rules) }
-                }
-            }
-            workbenchPanel("06", "更强搜索", "结果带有项目与新近程度线索。") {
-                let matches = (store.searchResults ?? store.filteredConversations)
-                    .prefix(4)
-                if matches.isEmpty {
-                    emptyRow(store.searchQuery.isEmpty ? "在左侧输入关键词开始搜索" : "没有匹配对话")
-                } else {
-                    ForEach(Array(matches)) { conversation in
-                        compactConversationButton(
-                            title: conversation.displayTitle,
-                            subtitle: conversation.projectLeaf,
-                            conversation: conversation
-                        )
-                    }
-                }
-            }
-            workbenchPanel("07", "发布准备状态", "发布前检查版本、数据保护和更新通道。") {
-                readinessRow("应用版本", Bundle.main.object(
-                    forInfoDictionaryKey: "CFBundleShortVersionString"
-                ) as? String ?? "0.1.2", ok: true)
-                readinessRow("独立数据目录", DataPaths.supportDir.path, ok: true)
-                readinessRow(
-                    "更新通道",
-                    updateFeedConfigured ? "已配置" : "未配置（可在设置中填写）",
-                    ok: updateFeedConfigured
-                )
-            }
-            workbenchPanel("08", "对话质量整理", "优先展示包含文件或长上下文的高信号对话。") {
-                let rows = highSignalConversations.prefix(3)
-                if rows.isEmpty {
-                    emptyRow("暂无高信号候选")
-                } else {
-                    ForEach(Array(rows)) { conversation in
-                        compactConversationButton(
-                            title: conversation.displayTitle,
-                            subtitle: "\(conversation.messageCount) 条消息 · \(conversation.fileCount) 个文件",
-                            conversation: conversation
-                        )
-                    }
-                }
-            }
-            workbenchPanel("09", "本地隐私与清理", "仅列出低信号旧对话供确认，不自动删除。") {
-                let rows = cleanupCandidates.prefix(3)
-                if rows.isEmpty {
-                    emptyRow("暂时没有明显清理候选")
-                } else {
-                    ForEach(Array(rows)) { conversation in
-                        compactConversationButton(
-                            title: conversation.displayTitle,
-                            subtitle: "\(conversation.messageCount) 条消息 · \(conversation.updatedAt)",
-                            conversation: conversation
-                        )
-                    }
-                }
-            }
-            workbenchPanel("10", "macOS 原生对等状态", "关键能力使用 SwiftUI、AppKit 与 Apple Framework。") {
-                readinessRow("本地历史与搜索", "原生 SQLite / Foundation", ok: true)
-                readinessRow("同步与凭据", "URLSession / Keychain", ok: true)
-                readinessRow("窗口、菜单与状态栏", "SwiftUI / AppKit", ok: true)
-                readinessRow("ChatMem 数据保护", "只读导入 + 备份回滚", ok: true)
-            }
         }
+    }
+
+    private var moreToolsSection: some View {
+        DisclosureGroup(isExpanded: $showMoreTools) {
+            WorkbenchMasonryLayout(minimumColumnWidth: 310, spacing: 12) {
+                workbenchPanel("05", "对话质量整理", "优先展示包含文件或长上下文的高信号对话。") {
+                    let rows = highSignalConversations.prefix(3)
+                    if rows.isEmpty {
+                        emptyRow("暂无高信号候选")
+                    } else {
+                        ForEach(Array(rows)) { conversation in
+                            compactConversationButton(
+                                title: conversation.displayTitle,
+                                subtitle: "\(conversation.messageCount) 条消息 · \(conversation.fileCount) 个文件",
+                                conversation: conversation
+                            )
+                        }
+                    }
+                }
+                workbenchPanel("06", "本地隐私与清理", "仅列出低信号旧对话供确认，不自动删除。") {
+                    let rows = cleanupCandidates.prefix(3)
+                    if rows.isEmpty {
+                        emptyRow("暂时没有明显清理候选")
+                    } else {
+                        ForEach(Array(rows)) { conversation in
+                            compactConversationButton(
+                                title: conversation.displayTitle,
+                                subtitle: "\(conversation.messageCount) 条消息 · \(conversation.updatedAt)",
+                                conversation: conversation
+                            )
+                        }
+                    }
+                }
+                workbenchPanel("07", "更强搜索", "结果带有项目与新近程度线索。") {
+                    let matches = (store.searchResults ?? store.filteredConversations)
+                        .prefix(4)
+                    if matches.isEmpty {
+                        emptyRow(store.searchQuery.isEmpty ? "在左侧输入关键词开始搜索" : "没有匹配对话")
+                    } else {
+                        ForEach(Array(matches)) { conversation in
+                            compactConversationButton(
+                                title: conversation.displayTitle,
+                                subtitle: conversation.projectLeaf,
+                                conversation: conversation
+                            )
+                        }
+                    }
+                }
+                workbenchPanel("08", "发布准备状态", "发布前检查版本、数据保护和更新通道。") {
+                    readinessRow("应用版本", Bundle.main.object(
+                        forInfoDictionaryKey: "CFBundleShortVersionString"
+                    ) as? String ?? "0.1.6", ok: true)
+                    readinessRow("独立数据目录", DataPaths.supportDir.path, ok: true)
+                    readinessRow(
+                        "更新通道",
+                        updateFeedConfigured ? "已配置" : "未配置（可在设置中填写）",
+                        ok: updateFeedConfigured
+                    )
+                }
+                workbenchPanel("09", "macOS 原生对等状态", "关键能力使用 SwiftUI、AppKit 与 Apple Framework。") {
+                    readinessRow("本地历史与搜索", "原生 SQLite / Foundation", ok: true)
+                    readinessRow("同步与凭据", "URLSession / Keychain", ok: true)
+                    readinessRow("窗口、菜单与状态栏", "SwiftUI / AppKit", ok: true)
+                    readinessRow("ChatMem 数据保护", "只读导入 + 备份回滚", ok: true)
+                }
+            }
+            .padding(.top, 12)
+        } label: {
+            Text("更多工具与本机环境状态")
+                .font(Theme.appFont(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.primaryText)
+        }
+        .card()
     }
 
     private var allConversations: [ConversationSummary] {

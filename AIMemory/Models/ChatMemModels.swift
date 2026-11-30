@@ -117,10 +117,21 @@ struct ConversationSummary: Identifiable, Hashable, Codable {
 
     var agentKind: AgentKind? { AgentKind(rawValue: sourceAgent) }
 
-    /// Title shown in the list. Falls back to project leaf or first-user message.
+    /// Title shown in the list. Collapses newlines/whitespace for single-line display.
     var displayTitle: String {
-        if let summary, !summary.isEmpty {
-            return String(summary.prefix(80))
+        if let summary {
+            let collapsed = summary.collapsedSingleLine
+            if !collapsed.isEmpty {
+                return String(collapsed.prefix(100))
+            }
+        }
+        return projectLeaf
+    }
+
+    /// Untruncated raw summary for hover tooltips.
+    var rawTitle: String {
+        if let summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return summary.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return projectLeaf
     }
@@ -664,6 +675,18 @@ struct HandoffPacket: Identifiable, Hashable, Codable {
 
     var id: String { handoffID }
 
+    var isConsumed: Bool {
+        status.lowercased() == "consumed"
+    }
+
+    var statusLabel: String {
+        switch status.lowercased() {
+        case "draft": "待接手"
+        case "consumed": "已接手归档"
+        default: status
+        }
+    }
+
     enum CodingKeys: String, CodingKey {
         case handoffID = "handoff_id"
         case repoRoot = "repo_root"
@@ -1102,4 +1125,27 @@ enum SortMode: String, CaseIterable, Hashable {
     case updatedDesc  // 最近更新
     case createdDesc  // 最近创建
     case titleAsc     // 标题
+}
+
+struct ExportedHandoffPrompt: Hashable, Sendable {
+    let fileURL: URL
+    let markdown: String
+}
+
+struct PresentedHandoffPrompt: Identifiable, Hashable {
+    let id = UUID()
+    let title: String
+    var handoff: HandoffPacket
+    let fileURL: URL
+    let markdown: String
+}
+
+extension String {
+    /// Collapses newlines, tabs, and repeated spaces into a single space for
+    /// single-line list titles and Markdown headings.
+    var collapsedSingleLine: String {
+        components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
 }

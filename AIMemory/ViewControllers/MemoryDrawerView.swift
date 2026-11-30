@@ -451,6 +451,15 @@ struct ContinuationTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Text("使用说明：点交接包的「复制提示词」直接粘贴给目标 AI 工具的新对话即可接续工作，或点「查看详情」打开本地 .md 文件；接手完成后可点「标记已接手」归档。")
+                .font(Theme.appFont(size: 10))
+                .foregroundStyle(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.accent.opacity(0.10))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("检查点").font(Theme.appFont(size: 13, weight: .semibold))
@@ -479,7 +488,8 @@ struct ContinuationTab: View {
                             }
                         }
                     } label: {
-                        Image(systemName: "plus.circle")
+                        Label("创建交接包", systemImage: "plus.circle")
+                            .font(Theme.appFont(size: 11, weight: .medium))
                     }
                     .menuStyle(.borderlessButton)
                     .help("创建交接包")
@@ -504,33 +514,43 @@ struct CheckpointRow: View {
     @ObservedObject var store: AppStore
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "checkmark.seal").font(Theme.appFont(size: 11)).foregroundStyle(Theme.accent)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(cp.summary).font(Theme.appFont(size: 11, weight: .medium)).lineLimit(2)
-                HStack(spacing: 6) {
-                    Text(cp.sourceAgent).font(Theme.appFont(size: 9)).foregroundStyle(Theme.mutedText)
-                    if let mc = cp.messageCount {
-                        Text("\(mc) 条消息").font(Theme.appFont(size: 9)).foregroundStyle(Theme.mutedText)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "checkmark.seal")
+                    .font(Theme.appFont(size: 11))
+                    .foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(cp.summary.collapsedSingleLine)
+                        .font(Theme.appFont(size: 11, weight: .medium))
+                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text(cp.sourceAgent).font(Theme.appFont(size: 9)).foregroundStyle(Theme.mutedText)
+                        if let mc = cp.messageCount {
+                            Text("\(mc) 条消息").font(Theme.appFont(size: 9)).foregroundStyle(Theme.mutedText)
+                        }
+                        Text(cp.status).font(Theme.appFont(size: 9)).foregroundStyle(Theme.mutedText)
                     }
-                    Text(cp.status).font(Theme.appFont(size: 9)).foregroundStyle(Theme.mutedText)
                 }
+                Spacer()
             }
-            Spacer()
             if cp.status == "active" {
-                Menu {
-                    ForEach(AgentKind.allCases) { agent in
-                        Button(agent.label) {
-                            Task {
-                                await store.promoteCheckpoint(cp, toAgent: agent)
+                HStack {
+                    Spacer()
+                    Menu {
+                        ForEach(AgentKind.allCases) { agent in
+                            Button(agent.label) {
+                                Task {
+                                    await store.promoteCheckpoint(cp, toAgent: agent)
+                                }
                             }
                         }
+                    } label: {
+                        Label("创建交接包", systemImage: "arrowshape.turn.up.right.circle")
+                            .font(Theme.appFont(size: 10, weight: .medium))
                     }
-                } label: {
-                    Image(systemName: "arrowshape.turn.up.right.circle")
+                    .menuStyle(.borderlessButton)
+                    .help("基于该检查点创建交接包并导出 .md 提示词")
                 }
-                .menuStyle(.borderlessButton)
-                .help("提升为交接包")
             }
         }
         .padding(8)
@@ -542,45 +562,77 @@ struct CheckpointRow: View {
 struct HandoffRow: View {
     let hd: HandoffPacket
     @ObservedObject var store: AppStore
-    @State private var showDetail = false
+
+    private let buttonColumns = [
+        GridItem(.flexible(), spacing: 6),
+        GridItem(.flexible(), spacing: 6),
+    ]
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "arrow.triangle.swap").font(Theme.appFont(size: 11)).foregroundStyle(Theme.accent)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(hd.currentGoal).font(Theme.appFont(size: 11, weight: .medium)).lineLimit(2)
-                Text("\(hd.fromAgent) → \(hd.toAgent) · \(hd.status)")
-                    .font(Theme.appFont(size: 9))
-                    .foregroundStyle(Theme.mutedText)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "arrow.triangle.swap")
+                    .font(Theme.appFont(size: 11))
+                    .foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(hd.currentGoal.collapsedSingleLine)
+                        .font(Theme.appFont(size: 11, weight: .medium))
+                        .lineLimit(2)
+                    Text("\(hd.fromAgent) → \(hd.toAgent)")
+                        .font(Theme.appFont(size: 9))
+                        .foregroundStyle(Theme.mutedText)
+                }
+                Spacer(minLength: 4)
+                MemoryBadge.status(hd.statusLabel, ok: !hd.isConsumed)
             }
-            Spacer()
-            Button {
-                showDetail = true
-            } label: {
-                Image(systemName: "info.circle")
-            }
-            .adaptiveGlassButtonStyle()
-            .buttonBorderShape(.circle)
-            .controlSize(.mini)
-            .help("查看交接详情")
-            if hd.status != "consumed" {
+
+            LazyVGrid(columns: buttonColumns, spacing: 6) {
+                Button {
+                    Task { await store.copyHandoffPrompt(hd) }
+                } label: {
+                    Text("复制提示词")
+                        .font(Theme.appFont(size: 10, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .adaptiveGlassButtonStyle(prominent: true)
+                .controlSize(.small)
+
+                Button {
+                    Task { await store.presentHandoffDetails(hd) }
+                } label: {
+                    Text("查看详情")
+                        .font(Theme.appFont(size: 10))
+                        .frame(maxWidth: .infinity)
+                }
+                .adaptiveGlassButtonStyle()
+                .controlSize(.small)
+
+                Button {
+                    Task { await store.openHandoffSource(hd) }
+                } label: {
+                    Text("来源对话")
+                        .font(Theme.appFont(size: 10))
+                        .frame(maxWidth: .infinity)
+                }
+                .adaptiveGlassButtonStyle()
+                .controlSize(.small)
+
                 Button {
                     Task { await store.consumeHandoff(hd) }
                 } label: {
-                    Image(systemName: "checkmark.circle")
+                    Text("标记已接手")
+                        .font(Theme.appFont(size: 10))
+                        .frame(maxWidth: .infinity)
                 }
                 .adaptiveGlassButtonStyle()
-                .buttonBorderShape(.circle)
-                .controlSize(.mini)
-                .help("标记为已消费")
+                .controlSize(.small)
+                .disabled(hd.isConsumed)
+                .help("目标 Agent 接手并继续后，可标记为已接手以归档")
             }
         }
-        .padding(8)
+        .padding(10)
         .background(Theme.soft)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .sheet(isPresented: $showDetail) {
-            HandoffDetailSheet(handoff: hd, store: store)
-        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }
 

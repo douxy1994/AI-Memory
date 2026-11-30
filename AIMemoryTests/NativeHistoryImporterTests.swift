@@ -309,6 +309,212 @@ final class NativeHistoryImporterTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: rollout), source)
     }
 
+    func testImportCodexReadsItemCompletedRolloutNormalizesExtendedPathAndSkipsSubagents() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NativeCodexItemCompleted-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appDB = root.appendingPathComponent("app/aimemory.db")
+        var database: NativeDatabase? = try NativeDatabase(url: appDB)
+        _ = try await database?.currentSchemaVersion()
+        database = nil
+        let store = NativeConversationStore(databaseURL: appDB, home: root)
+
+        let codexRoot = root.appendingPathComponent(".codex")
+        let sessionsDir = codexRoot.appendingPathComponent("sessions/2026/11/24", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+
+        let mainRollout = sessionsDir.appendingPathComponent("rollout-main.jsonl")
+        let mainLines = [
+            #"{"timestamp":"2026-11-24T08:41:02Z","type":"session_meta","payload":{"cwd":"\\\\?\\E:\\X\\ProjectA"}}"#,
+            #"{"timestamp":"2026-11-24T08:41:03Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"Inspect the satellite imagery"}]}}}"#,
+            #"{"timestamp":"2026-11-24T08:41:05Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"c1","name":"exec_command","input":"{\"cmd\":\"dir\"}"}}"#,
+            #"{"timestamp":"2026-11-24T08:41:06Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c1","output":"ok"}}"#,
+            #"{"timestamp":"2026-11-24T08:41:07Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"a1","content":[{"type":"Text","text":"Found 5 candidate polygons."}]}}}"#,
+        ]
+        try Data(mainLines.joined(separator: "\n").utf8).write(to: mainRollout)
+
+        let subagentRollout = sessionsDir.appendingPathComponent("rollout-subagent.jsonl")
+        let subLines = [
+            #"{"timestamp":"2026-11-24T08:42:00Z","type":"session_meta","payload":{"cwd":"\\\\?\\E:\\X\\ProjectA","source":{"subagent":{"thread_spawn":{"parent_thread_id":"main-1"}}}}}"#,
+            #"{"timestamp":"2026-11-24T08:42:01Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"su1","content":[{"type":"text","text":"Subagent task"}]}}}"#,
+            #"{"timestamp":"2026-11-24T08:42:02Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"sa1","content":[{"type":"Text","text":"Subagent done"}]}}}"#,
+        ]
+        try Data(subLines.joined(separator: "\n").utf8).write(to: subagentRollout)
+
+        let stateURL = codexRoot.appendingPathComponent("state_5.sqlite")
+        var raw: OpaquePointer?
+        guard sqlite3_open(stateURL.path, &raw) == SQLITE_OK, let raw else {
+            throw TestError.sqlite
+        }
+        let sql = """
+        CREATE TABLE threads(
+          id TEXT, rollout_path TEXT, cwd TEXT, title TEXT,
+          created_at INTEGER, updated_at INTEGER, source TEXT
+        );
+        INSERT INTO threads VALUES(
+          'main-1', '\\\\?\\\(mainRollout.path)', '\\\\?\\E:\\X\\ProjectA', 'Main Title',
+          1795509662, 1795509667, 'vscode'
+        );
+        INSERT INTO threads VALUES(
+          'sub-1', '\\\\?\\\(subagentRollout.path)', '\\\\?\\E:\\X\\ProjectA', '',
+          1795509720, 1795509722, '{"subagent":{"thread_spawn":{"parent_thread_id":"main-1"}}}'
+        );
+        """
+        XCTAssertEqual(sqlite3_exec(raw, sql, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(raw)
+
+        let importer = NativeHistoryImporter(store: store, home: root)
+        let report = await importer.importAgent(.codex)
+        XCTAssertEqual(report.imported["codex"], 1)
+
+        let detail = try await store.readConversation(agent: "codex", id: "main-1")
+        XCTAssertEqual(detail.projectDir, #"E:\X\ProjectA"#)
+        XCTAssertEqual(detail.storagePath, mainRollout.path)
+        XCTAssertEqual(detail.messages.count, 3)
+        XCTAssertEqual(detail.messages[0].role, "user")
+        XCTAssertEqual(detail.messages[0].content, "Inspect the satellite imagery")
+        XCTAssertEqual(detail.messages[1].role, "assistant")
+        XCTAssertEqual(detail.messages[1].toolCalls.count, 1)
+        XCTAssertEqual(detail.messages[1].toolCalls[0].name, "exec_command")
+        XCTAssertEqual(detail.messages[1].toolCalls[0].output, "ok")
+        XCTAssertEqual(detail.messages[2].role, "assistant")
+        XCTAssertEqual(detail.messages[2].content, "Found 5 candidate polygons.")
+        let listed = try await store.listConversations(agent: "codex")
+        XCTAssertEqual(listed.map(\.id), ["main-1"])
+    }
+
+    func testImportCodexReadsCompressedZstThreadFromThreadHistorySqlite() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NativeCodexZstHistory-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appDB = root.appendingPathComponent("app/aimemory.db")
+        var database: NativeDatabase? = try NativeDatabase(url: appDB)
+        _ = try await database?.currentSchemaVersion()
+        database = nil
+        let store = NativeConversationStore(databaseURL: appDB, home: root)
+
+        let codexRoot = root.appendingPathComponent(".codex")
+        let sessionsDir = codexRoot.appendingPathComponent("sessions/2026/11/17", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+
+        let logicalJsonl = sessionsDir.appendingPathComponent("rollout-compressed.jsonl")
+        let actualZst = URL(fileURLWithPath: logicalJsonl.path + ".zst")
+        try Data([0x28, 0xB5, 0x2F, 0xFD]).write(to: actualZst)
+
+        let stateURL = codexRoot.appendingPathComponent("state_5.sqlite")
+        var stateDB: OpaquePointer?
+        guard sqlite3_open(stateURL.path, &stateDB) == SQLITE_OK, let stateDB else {
+            throw TestError.sqlite
+        }
+        let stateSQL = """
+        CREATE TABLE threads(
+          id TEXT, rollout_path TEXT, cwd TEXT, title TEXT,
+          created_at INTEGER, updated_at INTEGER, source TEXT
+        );
+        INSERT INTO threads VALUES(
+          'zst-thread-1', '\\\\?\\\(logicalJsonl.path)', '\\\\?\\C:\\Users\\demo\\Repo', 'Compressed Session',
+          1794899000, 1794899200, 'vscode'
+        );
+        """
+        XCTAssertEqual(sqlite3_exec(stateDB, stateSQL, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(stateDB)
+
+        let historyURL = codexRoot.appendingPathComponent("thread_history_1.sqlite")
+        var historyDB: OpaquePointer?
+        guard sqlite3_open(historyURL.path, &historyDB) == SQLITE_OK, let historyDB else {
+            throw TestError.sqlite
+        }
+        let historySQL = """
+        CREATE TABLE thread_items(
+          thread_id TEXT, turn_id TEXT, item_id TEXT,
+          rollout_ordinal INTEGER, created_at_ms INTEGER,
+          item_json TEXT, item_type TEXT
+        );
+        INSERT INTO thread_items VALUES(
+          'zst-thread-1', 't1', 'i1', 1, 1794899010000,
+          '{"type":"userMessage","id":"i1","content":[{"type":"text","text":"Fix the parser"}]}',
+          'userMessage'
+        );
+        INSERT INTO thread_items VALUES(
+          'zst-thread-1', 't1', 'i2', 2, 1794899050000,
+          '{"type":"agentMessage","id":"i2","text":"Parser updated and verified."}',
+          'agentMessage'
+        );
+        INSERT INTO thread_items VALUES(
+          'zst-thread-1', 't1', 'i3', 3, 1794899060000,
+          '{"type":"commandExecution","id":"c1","command":"dotnet test","aggregatedOutput":"Passed","status":"completed"}',
+          'commandExecution'
+        );
+        INSERT INTO thread_items VALUES(
+          'zst-thread-1', 't1', 'i4', 4, 1794899065000,
+          '{"type":"mcpToolCall","id":"m1","server":"aimemory","tool":"get_repo_memory","arguments":{"repo_root":"C:\\\\Users\\\\demo\\\\Repo"},"result":{"ok":true},"status":"completed"}',
+          'mcpToolCall'
+        );
+        INSERT INTO thread_items VALUES(
+          'zst-thread-1', 't1', 'i4b', 5, 1794899068000,
+          '{"type":"mcpToolCall","id":"m2","server":"aimemory","tool":"scan_repo_conversations","arguments":null,"result":null,"error":{"message":"timeout"},"status":"failed"}',
+          'mcpToolCall'
+        );
+        INSERT INTO thread_items VALUES(
+          'zst-thread-1', 't1', 'i5', 6, 1794899070000,
+          '{"type":"fileChange","id":"f1","changes":[{"path":"\\\\\\\\?\\\\C:\\\\Users\\\\demo\\\\Repo\\\\Parser.cs","kind":{"type":"update"}}]}',
+          'fileChange'
+        );
+        """
+        XCTAssertEqual(sqlite3_exec(historyDB, historySQL, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(historyDB)
+
+        let importer = NativeHistoryImporter(store: store, home: root)
+        let report = await importer.importAgent(.codex)
+        XCTAssertEqual(report.imported["codex"], 1)
+
+        let detail = try await store.readConversation(agent: "codex", id: "zst-thread-1")
+        XCTAssertEqual(detail.projectDir, #"C:\Users\demo\Repo"#)
+        XCTAssertEqual(detail.storagePath, actualZst.path)
+        XCTAssertEqual(detail.messages.count, 2)
+        XCTAssertEqual(detail.messages[0].content, "Fix the parser")
+        XCTAssertEqual(detail.messages[1].content, "Parser updated and verified.")
+        XCTAssertEqual(detail.messages[1].toolCalls.count, 3)
+        XCTAssertEqual(detail.messages[1].toolCalls[0].name, "shell")
+        XCTAssertEqual(detail.messages[1].toolCalls[1].name, "aimemory.get_repo_memory")
+        XCTAssertEqual(detail.messages[1].toolCalls[2].name, "aimemory.scan_repo_conversations")
+        XCTAssertEqual(detail.messages[1].toolCalls[2].status, "error")
+        XCTAssertTrue(detail.messages[1].toolCalls[2].output?.contains("timeout") == true)
+        XCTAssertEqual(detail.fileChanges.count, 1)
+        XCTAssertEqual(detail.fileChanges[0].path, #"C:\Users\demo\Repo\Parser.cs"#)
+    }
+
+    func testImportCodexFallsBackToResponseItemMessagesFilteringInjectedPrompts() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NativeCodexFallback-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appDB = root.appendingPathComponent("app/aimemory.db")
+        var database: NativeDatabase? = try NativeDatabase(url: appDB)
+        _ = try await database?.currentSchemaVersion()
+        database = nil
+        let store = NativeConversationStore(databaseURL: appDB, home: root)
+
+        let sessionsDir = root.appendingPathComponent(".codex/sessions/2026/11/28", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+        let rollout = sessionsDir.appendingPathComponent("fallback-session.jsonl")
+        let lines = [
+            #"{"timestamp":"2026-11-28T10:00:00Z","type":"session_meta","payload":{"cwd":"/workspace/fallback-repo"}}"#,
+            #"{"timestamp":"2026-11-28T10:00:01Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"System instruction"}]}}"#,
+            #"{"timestamp":"2026-11-28T10:00:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<INSTRUCTIONS>injected</INSTRUCTIONS>"}]}}"#,
+            #"{"timestamp":"2026-11-28T10:00:03Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Ship the macOS DMG"}]}}"#,
+            #"{"timestamp":"2026-11-28T10:00:04Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Packaging complete."}]}}"#,
+        ]
+        try Data(lines.joined(separator: "\n").utf8).write(to: rollout)
+
+        let importer = NativeHistoryImporter(store: store, home: root)
+        let report = await importer.importAgent(.codex)
+        XCTAssertEqual(report.imported["codex"], 1)
+
+        let detail = try await store.readConversation(agent: "codex", id: "fallback-session")
+        XCTAssertEqual(detail.messages.map(\.role), ["user", "assistant"])
+        XCTAssertEqual(detail.messages.map(\.content), ["Ship the macOS DMG", "Packaging complete."])
+    }
+
     private func makeCodexDatabase(at url: URL, rollout: URL) throws {
         var raw: OpaquePointer?
         guard sqlite3_open(url.path, &raw) == SQLITE_OK, let raw else {

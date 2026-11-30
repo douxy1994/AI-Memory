@@ -10,7 +10,6 @@ struct HistoryView: View {
     @ObservedObject var store: AppStore
     @State private var section: HistorySection = .library
     @State private var libraryFilter: LibraryFilter = .all
-    @State private var selectedHandoff: HandoffPacket?
 
     var body: some View {
         ScrollView {
@@ -44,14 +43,12 @@ struct HistoryView: View {
                 sectionContent
             }
             .padding(Theme.outerPadding)
+            .padding(.bottom, 52)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Theme.appBackground)
         .task {
             await store.loadRepoMemory(repoRoot: store.activeRepoRoot)
-        }
-        .sheet(item: $selectedHandoff) { handoff in
-            HandoffDetailSheet(handoff: handoff, store: store)
         }
     }
 
@@ -253,7 +250,7 @@ struct HistoryView: View {
                                 kind: "交接",
                                 title: handoff.currentGoal,
                                 subtitle: "\(handoff.fromAgent) → \(handoff.toAgent)",
-                                status: handoff.status,
+                                status: handoff.statusLabel,
                                 timestamp: handoff.createdAt ?? "",
                                 actionLabel: "查看交接详情"
                             )
@@ -289,7 +286,7 @@ struct HistoryView: View {
     }
 
     private func openHandoff(_ handoff: HandoffPacket) {
-        selectedHandoff = handoff
+        Task { await store.presentHandoffDetails(handoff) }
     }
 
     private func timelineList<Content: View>(
@@ -397,122 +394,116 @@ struct HistoryView: View {
 }
 
 struct HandoffDetailSheet: View {
-    let handoff: HandoffPacket
+    let prompt: PresentedHandoffPrompt
     @ObservedObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
-    private var sourceCheckpoint: Checkpoint? {
-        guard let checkpointID = handoff.checkpointID else { return nil }
-        return store.checkpoints.first { $0.checkpointID == checkpointID }
+    private var handoff: HandoffPacket { prompt.handoff }
+
+    private var targetAgentLabel: String {
+        AgentKind(rawValue: handoff.toAgent.lowercased())?.label ?? handoff.toAgent
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("交接详情")
-                            .font(Theme.appFont(size: 20, weight: .bold))
-                        Text("\(handoff.fromAgent) → \(handoff.toAgent) · \(handoff.status)")
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(prompt.title)
+                        .font(Theme.appFont(size: 18, weight: .bold))
+                    HStack(spacing: 8) {
+                        Text("\(handoff.fromAgent) → \(handoff.toAgent)")
                             .font(Theme.appFont(size: 11))
                             .foregroundStyle(Theme.mutedText)
+                        MemoryBadge.status(handoff.statusLabel, ok: !handoff.isConsumed)
                     }
-                    Spacer()
-                    Button("关闭") { dismiss() }
-                        .keyboardShortcut(.cancelAction)
                 }
+                Spacer()
+            }
 
-                detailSection("当前目标", values: [handoff.currentGoal])
-                detailSection("已完成", values: handoff.doneItems)
-                detailSection("下一步", values: handoff.nextItems)
-                detailSection("关键文件", values: handoff.keyFiles, monospaced: true)
-                detailSection("可用命令", values: handoff.usefulCommands, monospaced: true)
+            Text("使用方法：点击「复制交接提示词」，直接粘贴到目标 Agent（\(targetAgentLabel)）的新对话中即可接续工作；若目标 Agent 已接入 AI Memory MCP，也可自动读取。")
+                .font(Theme.appFont(size: 12))
+                .foregroundStyle(Theme.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.accent.opacity(0.10))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
 
-                HStack {
-                    if let checkpoint = sourceCheckpoint {
-                        Button {
-                            Task {
-                                await store.openHistoricalConversation(
-                                    id: checkpoint.conversationID,
-                                    sourceAgent: checkpoint.sourceAgent
-                                )
-                                dismiss()
-                            }
-                        } label: {
-                            Label("打开来源对话", systemImage: "arrow.right.circle")
-                        }
-                        .adaptiveGlassButtonStyle()
+            VStack(alignment: .leading, spacing: 4) {
+                Text("本地文件位置")
+                    .font(Theme.appFont(size: 11, weight: .semibold))
+                Text(prompt.fileURL.path)
+                    .font(Theme.appFont(size: 11, design: .monospaced))
+                    .foregroundStyle(Theme.secondaryText)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("交接提示词预览（可直接复制粘贴给目标 AI 工具）")
+                    .font(Theme.appFont(size: 11, weight: .semibold))
+                ScrollView {
+                    Text(prompt.markdown)
+                        .font(Theme.appFont(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Theme.primaryText)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                }
+                .frame(minHeight: 220, maxHeight: 300)
+                .background(Theme.soft)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(Theme.border, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    Task {
+                        await store.openHandoffSource(handoff)
+                        dismiss()
                     }
-                    Spacer()
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(copyText, forType: .string)
-                        store.flash("交接内容已复制。")
-                    } label: {
-                        Label("复制交接内容", systemImage: "doc.on.doc")
+                } label: {
+                    Label("打开来源对话", systemImage: "arrow.right.circle")
+                }
+                .adaptiveGlassButtonStyle()
+
+                if !handoff.isConsumed {
+                    Button("标记已接手") {
+                        Task { await store.consumeHandoff(handoff) }
                     }
                     .adaptiveGlassButtonStyle()
-                    if handoff.status != "consumed" {
-                        Button("标记为已消费") {
-                            Task {
-                                await store.consumeHandoff(handoff)
-                                dismiss()
-                            }
-                        }
-                        .adaptiveGlassButtonStyle(prominent: true)
-                    }
+                    .help("目标 Agent 接手并继续后，可标记为已接手以归档")
                 }
-            }
-            .padding(22)
-        }
-        .frame(minWidth: 560, idealWidth: 640, minHeight: 440, idealHeight: 620)
-    }
 
-    @ViewBuilder
-    private func detailSection(
-        _ title: String,
-        values: [String],
-        monospaced: Bool = false
-    ) -> some View {
-        if !values.isEmpty {
-            VStack(alignment: .leading, spacing: 7) {
-                Text(LocalizedStringKey(title))
-                    .font(Theme.appFont(size: 13, weight: .semibold))
-                ForEach(Array(values.enumerated()), id: \.offset) { _, value in
-                    HStack(alignment: .top, spacing: 7) {
-                        Text("•").foregroundStyle(Theme.accent)
-                        Text(value)
-                            .font(
-                                monospaced
-                                    ? .system(size: 11, design: .monospaced)
-                                    : .system(size: 12)
-                            )
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                Spacer()
+
+                Button {
+                    store.revealHandoffInFinder(prompt.fileURL)
+                } label: {
+                    Label("在访达中显示", systemImage: "folder")
                 }
+                .adaptiveGlassButtonStyle()
+
+                Button {
+                    store.copyHandoffMarkdownText(prompt.markdown)
+                } label: {
+                    Label("复制交接提示词", systemImage: "doc.on.doc")
+                }
+                .adaptiveGlassButtonStyle(prominent: true)
+                .keyboardShortcut(.defaultAction)
+
+                Button("完成") {
+                    dismiss()
+                }
+                .adaptiveGlassButtonStyle()
+                .keyboardShortcut(.cancelAction)
             }
-            .card()
         }
-    }
-
-    private var copyText: String {
-        var lines = [
-            "# \(handoff.currentGoal)",
-            "",
-            "\(handoff.fromAgent) -> \(handoff.toAgent)",
-        ]
-        append("已完成", handoff.doneItems, to: &lines)
-        append("下一步", handoff.nextItems, to: &lines)
-        append("关键文件", handoff.keyFiles, to: &lines)
-        append("可用命令", handoff.usefulCommands, to: &lines)
-        return lines.joined(separator: "\n")
-    }
-
-    private func append(_ title: String, _ values: [String], to lines: inout [String]) {
-        guard !values.isEmpty else { return }
-        lines.append(contentsOf: ["", "## \(title)"])
-        lines.append(contentsOf: values.map { "- \($0)" })
+        .padding(22)
+        .frame(minWidth: 620, idealWidth: 680)
     }
 }
 
@@ -563,17 +554,21 @@ private struct LibraryRow: View {
                 .background(Theme.accent.opacity(0.12))
                 .clipShape(Capsule())
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(Theme.appFont(size: 12, weight: .medium)).lineLimit(2)
-                Text(subtitle)
+                Text(title.collapsedSingleLine)
+                    .font(Theme.appFont(size: 12, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(subtitle.collapsedSingleLine)
                     .font(Theme.appFont(size: 10))
                     .foregroundStyle(Theme.secondaryText)
-                    .lineLimit(2)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Text(timestamp)
                     .font(Theme.appFont(size: 9))
                     .foregroundStyle(Theme.mutedText)
             }
             Spacer()
-            Text(status)
+            Text(LocalizedStringKey(status))
                 .font(Theme.appFont(size: 9))
                 .foregroundStyle(Theme.mutedText)
             if let actionLabel {
@@ -600,7 +595,9 @@ private struct TimelineCard: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(Theme.appFont(size: 12, weight: .semibold))
+                    Text(title.collapsedSingleLine)
+                        .font(Theme.appFont(size: 12, weight: .semibold))
+                        .lineLimit(1)
                     Text(kind).font(Theme.appFont(size: 9)).foregroundStyle(Theme.mutedText)
                 }
                 Spacer()
@@ -610,10 +607,10 @@ private struct TimelineCard: View {
                     .background(Theme.accent.opacity(0.12))
                     .clipShape(Capsule())
             }
-            Text(summary)
+            Text(summary.collapsedSingleLine)
                 .font(Theme.appFont(size: 11))
                 .foregroundStyle(Theme.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(2)
             HStack(spacing: 8) {
                 Text(footer)
                     .font(Theme.appFont(size: 9))
@@ -691,7 +688,8 @@ private struct FavoriteConversationCard: View {
                     HStack(spacing: 6) {
                         Text(conversation.displayTitle)
                             .font(Theme.appFont(size: 13, weight: .medium))
-                            .lineLimit(2)
+                            .lineLimit(1)
+                            .help(conversation.rawTitle)
                         if snapshot?.pinned == true {
                             Text("已置顶")
                                 .font(Theme.appFont(size: 9, weight: .semibold))

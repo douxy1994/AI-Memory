@@ -5,6 +5,11 @@
 import Foundation
 import SQLite3
 
+private let importerSQLiteTransient = unsafeBitCast(
+    -1,
+    to: sqlite3_destructor_type.self
+)
+
 actor NativeHistoryImporter {
     private let store: NativeConversationStore
     private let home: URL
@@ -21,9 +26,7 @@ actor NativeHistoryImporter {
         var imported: [String: Int] = [:]
         var warnings: [String] = []
         do {
-            imported["codex"] = try await importCodex(
-                databaseURL: home.appendingPathComponent(".codex/state_5.sqlite")
-            )
+            imported["codex"] = try await importCodex()
         } catch {
             warnings.append("Codex：\(error.localizedDescription)")
         }
@@ -86,9 +89,7 @@ actor NativeHistoryImporter {
         do {
             switch agent {
             case .codex:
-                imported[agent.rawValue] = try await importCodex(
-                    databaseURL: home.appendingPathComponent(".codex/state_5.sqlite")
-                )
+                imported[agent.rawValue] = try await importCodex()
             case .claude:
                 imported[agent.rawValue] = try await importClaude(
                     projectsURL: home.appendingPathComponent(".claude/projects")
@@ -128,32 +129,152 @@ actor NativeHistoryImporter {
         )
     }
 
-    private func importCodex(databaseURL: URL) async throws -> Int {
-        guard FileManager.default.fileExists(atPath: databaseURL.path) else { return 0 }
-        let rows = try sqliteRows(
-            databaseURL: databaseURL,
-            sql: """
-            SELECT id, rollout_path, cwd, title, created_at, updated_at
-            FROM threads
-            WHERE source IS NULL OR substr(ltrim(source), 1, 12) != '{"subagent":'
-            ORDER BY updated_at DESC;
-            """
-        )
-        var count = 0
-        for row in rows {
-            guard let id = row["id"] as? String,
-                  let rolloutPath = row["rollout_path"] as? String,
-                  FileManager.default.fileExists(atPath: rolloutPath) else { continue }
-            do {
-                let detail = try parseCodexRollout(
-                    url: URL(fileURLWithPath: rolloutPath),
+    private struct CodexIndexEntry {
+        let id: String
+        let path: String
+        let cwd: String
+        let title: String?
+        let createdAt: String
+        let updatedAt: String
+    }
+
+    private func importCodex() async throws -> Int {
+        let codexDir = home.appendingPathComponent(".codex", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: codexDir.path) else { return 0 }
+
+        var orderedIDs: [String] = []
+        var indexed: [String: CodexIndexEntry] = [:]
+        var knownPaths = Set<String>()
+
+        func recordKnownPath(_ path: String) {
+            guard !path.isEmpty else { return }
+            let std = (path as NSString).standardizingPath
+            knownPaths.insert(path)
+            knownPaths.insert(std)
+            if path.lowercased().hasSuffix(".jsonl") {
+                knownPaths.insert(path + ".zst")
+                knownPaths.insert(std + ".zst")
+            }
+        }
+
+        if let stateURL = Self.resolveCodexDatabaseURL(
+            in: codexDir,
+            preferred: "state_5.sqlite",
+            prefix: "state_"
+        ) {
+            let rows = try sqliteRows(
+                databaseURL: stateURL,
+                sql: """
+                SELECT id,
+                       COALESCE(rollout_path, '') AS rollout_path,
+                       COALESCE(cwd, '') AS cwd,
+                       COALESCE(title, '') AS title,
+                       created_at,
+                       updated_at,
+                       COALESCE(source, '') AS source
+                FROM threads
+                ORDER BY updated_at DESC;
+                """
+            )
+            for row in rows {
+                guard let id = row["id"] as? String, !id.isEmpty else { continue }
+                let normalizedPath = Self.normalizeCodexPath(row["rollout_path"] as? String)
+                recordKnownPath(normalizedPath)
+                let source = String((row["source"] as? String ?? "").drop(while: \.isWhitespace))
+                if source.hasPrefix("{\"subagent\":") {
+                    continue
+                }
+                let resolvedPath = Self.resolveCodexRolloutPath(normalizedPath)
+                let cwd = Self.normalizeCodexPath(row["cwd"] as? String)
+                let title = row["title"] as? String
+                let createdAt = Self.isoFromEpochAny(row["created_at"])
+                let updatedAt = Self.isoFromEpochAny(row["updated_at"])
+                if indexed[id] == nil {
+                    orderedIDs.append(id)
+                }
+                indexed[id] = CodexIndexEntry(
                     id: id,
-                    projectDir: row["cwd"] as? String ?? "",
-                    title: row["title"] as? String,
-                    createdAt: Self.isoFromEpoch(row["created_at"] as? Int ?? 0),
-                    updatedAt: Self.isoFromEpoch(row["updated_at"] as? Int ?? 0)
+                    path: resolvedPath,
+                    cwd: cwd,
+                    title: title,
+                    createdAt: createdAt,
+                    updatedAt: updatedAt
                 )
-                guard !detail.messages.isEmpty else { continue }
+            }
+        }
+
+        let sessionsDir = codexDir.appendingPathComponent("sessions", isDirectory: true)
+        if FileManager.default.fileExists(atPath: sessionsDir.path),
+           let enumerator = FileManager.default.enumerator(
+               at: sessionsDir,
+               includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
+               options: [.skipsHiddenFiles]
+           ) {
+            while let url = enumerator.nextObject() as? URL {
+                guard url.pathExtension.lowercased() == "jsonl" else { continue }
+                let normalizedPath = Self.normalizeCodexPath(url.path)
+                let standardizedPath = (normalizedPath as NSString).standardizingPath
+                if knownPaths.contains(normalizedPath) || knownPaths.contains(standardizedPath) {
+                    continue
+                }
+                let id = url.deletingPathExtension().lastPathComponent
+                if indexed[id] != nil { continue }
+                let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey])
+                    .contentModificationDate) ?? Date()
+                let timestamp = ISO8601DateFormatter().string(from: modified)
+                orderedIDs.append(id)
+                indexed[id] = CodexIndexEntry(
+                    id: id,
+                    path: normalizedPath,
+                    cwd: "",
+                    title: nil,
+                    createdAt: timestamp,
+                    updatedAt: timestamp
+                )
+            }
+        }
+
+        var historyDatabase: OpaquePointer?
+        var historyStatement: OpaquePointer?
+        if let historyURL = Self.resolveCodexDatabaseURL(
+            in: codexDir,
+            preferred: "thread_history_1.sqlite",
+            prefix: "thread_history_"
+        ), let db = try? openReadOnlySQLite(url: historyURL) {
+            historyDatabase = db
+            let sql = """
+            SELECT item_type, item_json, created_at_ms
+            FROM thread_items
+            WHERE thread_id = ?
+            ORDER BY rollout_ordinal ASC, created_at_ms ASC;
+            """
+            if sqlite3_prepare_v2(db, sql, -1, &historyStatement, nil) != SQLITE_OK {
+                historyStatement = nil
+            }
+        }
+        defer {
+            if let historyStatement { sqlite3_finalize(historyStatement) }
+            if let historyDatabase { sqlite3_close(historyDatabase) }
+        }
+
+        var count = 0
+        for id in orderedIDs {
+            guard let entry = indexed[id] else { continue }
+            do {
+                var detail: ConversationDetail?
+                if let historyStatement {
+                    detail = Self.parseCodexFromThreadHistory(
+                        statement: historyStatement,
+                        entry: entry
+                    )
+                }
+                if detail == nil || detail?.messages.isEmpty == true,
+                   !entry.path.isEmpty,
+                   entry.path.lowercased().hasSuffix(".jsonl"),
+                   FileManager.default.fileExists(atPath: entry.path) {
+                    detail = try parseCodexRollout(entry: entry)
+                }
+                guard let detail, !detail.messages.isEmpty else { continue }
                 if try await store.importConversation(detail) { count += 1 }
             } catch {
                 continue
@@ -162,110 +283,356 @@ actor NativeHistoryImporter {
         return count
     }
 
-    private func parseCodexRollout(
-        url: URL,
-        id: String,
-        projectDir: String,
-        title: String?,
-        createdAt: String,
-        updatedAt: String
-    ) throws -> ConversationDetail {
+    private static func parseCodexFromThreadHistory(
+        statement: OpaquePointer,
+        entry: CodexIndexEntry
+    ) -> ConversationDetail? {
+        sqlite3_reset(statement)
+        sqlite3_clear_bindings(statement)
+        let bindResult = entry.id.withCString {
+            sqlite3_bind_text(statement, 1, $0, -1, importerSQLiteTransient)
+        }
+        guard bindResult == SQLITE_OK else { return nil }
+
+        var messages: [ConversationMessage] = []
+        var files: [FileChange] = []
+        var firstTimestamp = entry.createdAt
+        var lastTimestamp = entry.updatedAt
+
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let itemType = sqlite3_column_text(statement, 0)
+                .map { String(cString: $0) } ?? ""
+            let itemJSON = sqlite3_column_text(statement, 1)
+                .map { String(cString: $0) } ?? ""
+            guard !itemJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let data = itemJSON.data(using: .utf8),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else { continue }
+
+            let timestamp: String
+            if sqlite3_column_type(statement, 2) == SQLITE_INTEGER {
+                timestamp = isoFromEpoch(Int(sqlite3_column_int64(statement, 2)))
+            } else {
+                timestamp = entry.updatedAt
+            }
+            if !firstTimestamp.isEmpty {
+                firstTimestamp = min(firstTimestamp, timestamp)
+            } else {
+                firstTimestamp = timestamp
+            }
+            lastTimestamp = max(lastTimestamp, timestamp)
+
+            switch itemType.lowercased() {
+            case "usermessage":
+                let content = extractCodexItemText(root)
+                if !content.isEmpty, meaningfulUserText(content) {
+                    appendCodexMessageIfDistinct(
+                        &messages,
+                        role: "user",
+                        content: content,
+                        timestamp: timestamp
+                    )
+                }
+            case "agentmessage":
+                let content = extractCodexItemText(root)
+                if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    appendCodexMessageIfDistinct(
+                        &messages,
+                        role: "assistant",
+                        content: content,
+                        timestamp: timestamp
+                    )
+                }
+            case "commandexecution":
+                let callID = (root["id"] as? String) ?? UUID().uuidString
+                let cmd = (root["command"] as? String) ?? ""
+                let output = (root["aggregatedOutput"] as? String)
+                    ?? (root["output"] as? String)
+                let status = ((root["status"] as? String)?.lowercased() == "failed")
+                    ? "error" : "success"
+                appendCodexToolCall(
+                    &messages,
+                    tool: ToolCall(
+                        id: callID,
+                        name: "shell",
+                        input: .object(["command": .string(cmd)]),
+                        output: output,
+                        status: status
+                    ),
+                    timestamp: timestamp
+                )
+            case "mcptoolcall":
+                let callID = (root["id"] as? String) ?? UUID().uuidString
+                let server = root["server"] as? String
+                let toolName = (root["tool"] as? String) ?? "mcp_tool"
+                let fullName: String
+                if let server, !server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    fullName = "\(server).\(toolName)"
+                } else {
+                    fullName = toolName
+                }
+                let input = root["arguments"].map { jsonValue(from: $0) } ?? .object([:])
+                let output = stringContent(root["result"]) ?? stringContent(root["error"])
+                let status = ((root["status"] as? String)?.lowercased() == "failed")
+                    ? "error" : "success"
+                appendCodexToolCall(
+                    &messages,
+                    tool: ToolCall(
+                        id: callID,
+                        name: fullName,
+                        input: input,
+                        output: output,
+                        status: status
+                    ),
+                    timestamp: timestamp
+                )
+            case "filechange":
+                guard let changes = root["changes"] as? [[String: Any]] else { continue }
+                for change in changes {
+                    let changedPath = normalizeCodexPath(change["path"] as? String)
+                    guard !changedPath.isEmpty else { continue }
+                    let kindType: String?
+                    if let kindDict = change["kind"] as? [String: Any] {
+                        kindType = kindDict["type"] as? String
+                    } else if let kindStr = change["kind"] as? String {
+                        kindType = kindStr
+                    } else {
+                        kindType = nil
+                    }
+                    let changeType: String
+                    switch kindType?.lowercased() {
+                    case "create", "add": changeType = "created"
+                    case "delete", "remove": changeType = "deleted"
+                    default: changeType = "modified"
+                    }
+                    files.append(
+                        FileChange(
+                            path: changedPath,
+                            changeType: changeType,
+                            timestamp: timestamp,
+                            messageId: messages.last?.id
+                        )
+                    )
+                }
+            default:
+                continue
+            }
+        }
+
+        guard !messages.isEmpty else { return nil }
+        let effectiveTitle = usefulTitle(entry.title)
+            ?? messages.first(where: { $0.role == "user" })?.content
+        return ConversationDetail(
+            id: entry.id,
+            sourceAgent: "codex",
+            projectDir: entry.cwd,
+            createdAt: firstTimestamp,
+            updatedAt: lastTimestamp,
+            summary: effectiveTitle.map { String(collapseWhitespace($0).prefix(100)) },
+            storagePath: entry.path.isEmpty ? nil : entry.path,
+            resumeCommand: "codex resume \(entry.id)",
+            messages: messages,
+            fileChanges: files
+        )
+    }
+
+    private func parseCodexRollout(entry: CodexIndexEntry) throws -> ConversationDetail {
+        let url = URL(fileURLWithPath: entry.path)
         let lines = try String(contentsOf: url, encoding: .utf8)
             .split(whereSeparator: \.isNewline)
         var messages: [ConversationMessage] = []
+        var fallbackMessages: [ConversationMessage] = []
         var files: [FileChange] = []
-        var pending: [String: (name: String, input: JSONValue)] = [:]
-        var firstTimestamp: String?
-        var lastTimestamp: String?
-        var rolloutCWD = projectDir
+        var firstTimestamp: String? = entry.createdAt.isEmpty ? nil : entry.createdAt
+        var lastTimestamp: String? = entry.updatedAt.isEmpty ? nil : entry.updatedAt
+        var rolloutCWD = Self.normalizeCodexPath(entry.cwd)
 
         for line in lines {
             guard let data = String(line).data(using: .utf8),
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let payload = root["payload"] as? [String: Any] else { continue }
-            let timestamp = root["timestamp"] as? String ?? updatedAt
-            firstTimestamp = min(firstTimestamp ?? timestamp, timestamp)
-            lastTimestamp = max(lastTimestamp ?? timestamp, timestamp)
-            if root["type"] as? String == "session_meta",
-               let cwd = payload["cwd"] as? String, !cwd.isEmpty {
-                rolloutCWD = cwd
+            let timestamp = root["timestamp"] as? String ?? entry.updatedAt
+            if !timestamp.isEmpty {
+                firstTimestamp = min(firstTimestamp ?? timestamp, timestamp)
+                lastTimestamp = max(lastTimestamp ?? timestamp, timestamp)
             }
+            let outerType = root["type"] as? String ?? ""
             let payloadType = payload["type"] as? String ?? ""
-            switch (root["type"] as? String, payloadType) {
-            case ("event_msg", "user_message"):
-                guard let text = payload["message"] as? String,
-                      Self.meaningfulUserText(text) else { continue }
-                messages.append(Self.message(role: "user", content: text, timestamp: timestamp))
-            case ("event_msg", "agent_message"):
-                guard let text = payload["message"] as? String,
-                      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-                if messages.last?.role == "assistant",
-                   messages.last?.content == text {
-                    continue
+
+            if outerType == "session_meta" {
+                if let source = payload["source"] as? [String: Any],
+                   source["subagent"] != nil {
+                    return ConversationDetail(
+                        id: entry.id,
+                        sourceAgent: "codex",
+                        projectDir: rolloutCWD,
+                        createdAt: firstTimestamp ?? entry.createdAt,
+                        updatedAt: lastTimestamp ?? entry.updatedAt,
+                        summary: nil,
+                        storagePath: entry.path,
+                        resumeCommand: "codex resume \(entry.id)",
+                        messages: [],
+                        fileChanges: []
+                    )
                 }
-                messages.append(Self.message(role: "assistant", content: text, timestamp: timestamp))
-            case ("response_item", "function_call"):
+                let metaCWD = Self.normalizeCodexPath(payload["cwd"] as? String)
+                if !metaCWD.isEmpty {
+                    rolloutCWD = metaCWD
+                }
+                if let rawChanges = payload["aimemory_file_changes"] as? [[String: Any]] {
+                    for item in rawChanges {
+                        let path = Self.normalizeCodexPath(item["path"] as? String)
+                        guard !path.isEmpty else { continue }
+                        let changeType = (item["change_type"] as? String)
+                            ?? (item["changeType"] as? String)
+                            ?? "modified"
+                        let changeTS = (item["timestamp"] as? String) ?? timestamp
+                        let messageID = (item["message_id"] as? String)
+                            ?? (item["messageId"] as? String)
+                        files.append(
+                            FileChange(
+                                path: path,
+                                changeType: changeType,
+                                timestamp: changeTS,
+                                messageId: messageID
+                            )
+                        )
+                    }
+                }
+                continue
+            }
+
+            switch (outerType, payloadType) {
+            case ("response_item", "function_call"),
+                 ("response_item", "custom_tool_call"):
                 let callID = payload["call_id"] as? String ?? UUID().uuidString
                 let name = payload["name"] as? String ?? "tool"
-                let arguments = Self.jsonValue(
-                    fromJSONString: payload["arguments"] as? String ?? "{}"
-                )
-                pending[callID] = (name, arguments)
-            case ("response_item", "custom_tool_call"):
-                let callID = payload["call_id"] as? String ?? UUID().uuidString
-                let name = payload["name"] as? String ?? "tool"
-                pending[callID] = (
-                    name,
-                    .string(payload["input"] as? String ?? "")
+                let input: JSONValue
+                if let arguments = payload["arguments"] {
+                    if let str = arguments as? String {
+                        input = Self.jsonValue(fromJSONString: str)
+                    } else {
+                        input = Self.jsonValue(from: arguments)
+                    }
+                } else if let rawInput = payload["input"] {
+                    if let str = rawInput as? String {
+                        input = Self.jsonValue(fromJSONString: str)
+                    } else {
+                        input = Self.jsonValue(from: rawInput)
+                    }
+                } else {
+                    input = .object([:])
+                }
+                Self.appendCodexToolCall(
+                    &messages,
+                    tool: ToolCall(
+                        id: callID,
+                        name: name,
+                        input: input,
+                        output: nil,
+                        status: "success"
+                    ),
+                    timestamp: timestamp
                 )
             case ("response_item", "function_call_output"),
                  ("response_item", "custom_tool_call_output"):
                 let callID = payload["call_id"] as? String ?? ""
-                guard let call = pending.removeValue(forKey: callID) else { continue }
-                let output = payload["output"] as? String
-                let tool = ToolCall(
-                    id: callID.isEmpty ? UUID().uuidString : callID,
-                    name: call.name,
-                    input: call.input,
-                    output: output,
-                    status: Self.outputLooksFailed(output) ? "error" : "success"
-                )
-                if let last = messages.indices.last,
-                   messages[last].role == "assistant",
-                   messages[last].timestamp == timestamp {
-                    messages[last] = Self.appending(tool: tool, to: messages[last])
-                } else {
-                    messages.append(
-                        ConversationMessage(
-                            id: UUID().uuidString,
-                            timestamp: timestamp,
-                            role: "assistant",
-                            content: "",
-                            toolCalls: [tool],
-                            metadata: [:]
-                        )
-                    )
+                let output = Self.stringContent(payload["output"])
+                let status = Self.outputLooksFailed(output) ? "error" : "success"
+                if !callID.isEmpty,
+                   let matchedMessageID = Self.applyCodexToolResult(
+                       &messages,
+                       callID: callID,
+                       output: output,
+                       status: status
+                   ) {
+                    files.append(contentsOf: Self.fileChanges(
+                        output: output,
+                        timestamp: timestamp,
+                        messageID: matchedMessageID
+                    ))
                 }
-                files.append(contentsOf: Self.fileChanges(
-                    output: output,
-                    timestamp: timestamp,
-                    messageID: messages.last?.id
-                ))
+            case ("event_msg", "item_completed"):
+                guard let item = payload["item"] as? [String: Any] else { continue }
+                let itemType = (item["type"] as? String ?? "").lowercased()
+                if itemType == "usermessage" {
+                    let text = Self.extractCodexItemText(item)
+                    if !text.isEmpty, Self.meaningfulUserText(text) {
+                        Self.appendCodexMessageIfDistinct(
+                            &messages,
+                            role: "user",
+                            content: text,
+                            timestamp: timestamp
+                        )
+                    }
+                } else if itemType == "agentmessage" {
+                    let text = Self.extractCodexItemText(item)
+                    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Self.appendCodexMessageIfDistinct(
+                            &messages,
+                            role: "assistant",
+                            content: text,
+                            timestamp: timestamp
+                        )
+                    }
+                }
+            case ("response_item", "message"):
+                guard let role = payload["role"] as? String,
+                      role == "user" || role == "assistant" else { continue }
+                let text = Self.extractCodexItemText(payload)
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    continue
+                }
+                if role == "user", !Self.isMeaningfulCodexResponseUserText(text) {
+                    continue
+                }
+                Self.appendCodexMessageIfDistinct(
+                    &fallbackMessages,
+                    role: role,
+                    content: text,
+                    timestamp: timestamp
+                )
+            case ("event_msg", "user_message"):
+                guard let text = payload["message"] as? String,
+                      Self.meaningfulUserText(text) else { continue }
+                Self.appendCodexMessageIfDistinct(
+                    &messages,
+                    role: "user",
+                    content: text,
+                    timestamp: timestamp
+                )
+            case ("event_msg", "agent_message"):
+                guard let text = payload["message"] as? String,
+                      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                Self.appendCodexMessageIfDistinct(
+                    &messages,
+                    role: "assistant",
+                    content: text,
+                    timestamp: timestamp
+                )
             default:
                 continue
             }
         }
-        let effectiveTitle = Self.usefulTitle(title)
+
+        let hasTextMessage = messages.contains {
+            !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if !hasTextMessage, !fallbackMessages.isEmpty {
+            messages = fallbackMessages
+        }
+
+        let effectiveTitle = Self.usefulTitle(entry.title)
             ?? messages.first(where: { $0.role == "user" })?.content
         return ConversationDetail(
-            id: id,
+            id: entry.id,
             sourceAgent: "codex",
             projectDir: rolloutCWD,
-            createdAt: firstTimestamp ?? createdAt,
-            updatedAt: lastTimestamp ?? updatedAt,
-            summary: effectiveTitle.map { String($0.prefix(100)) },
+            createdAt: firstTimestamp ?? entry.createdAt,
+            updatedAt: lastTimestamp ?? entry.updatedAt,
+            summary: effectiveTitle.map { String(Self.collapseWhitespace($0).prefix(100)) },
             storagePath: url.path,
-            resumeCommand: "codex resume \(id)",
+            resumeCommand: "codex resume \(entry.id)",
             messages: messages,
             fileChanges: files
         )
@@ -665,16 +1032,55 @@ actor NativeHistoryImporter {
         return count
     }
 
-    private func sqliteRows(databaseURL: URL, sql: String) throws -> [[String: Any]] {
+    private func openReadOnlySQLite(url: URL) throws -> OpaquePointer {
         var database: OpaquePointer?
-        guard sqlite3_open_v2(
-            databaseURL.path,
+        if sqlite3_open_v2(
+            url.path,
             &database,
             SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
             nil
-        ) == SQLITE_OK, let database else {
+        ) == SQLITE_OK, let database {
+            var probe: OpaquePointer?
+            let rc = sqlite3_prepare_v2(
+                database,
+                "SELECT 1 FROM sqlite_master LIMIT 1;",
+                -1,
+                &probe,
+                nil
+            )
+            if let probe { sqlite3_finalize(probe) }
+            if rc == SQLITE_OK {
+                return database
+            }
+            sqlite3_close(database)
+        } else if let database {
+            sqlite3_close(database)
+        }
+
+        guard !FileManager.default.fileExists(atPath: url.path + "-wal") else {
             throw NativeHistoryImportError.sqlite
         }
+        let escapedPath = url.path
+            .replacingOccurrences(of: "%", with: "%25")
+            .replacingOccurrences(of: "?", with: "%3f")
+            .replacingOccurrences(of: "#", with: "%23")
+            .replacingOccurrences(of: " ", with: "%20")
+        let uri = "file:\(escapedPath)?mode=ro&immutable=1"
+        var immutableDB: OpaquePointer?
+        guard sqlite3_open_v2(
+            uri,
+            &immutableDB,
+            SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_FULLMUTEX,
+            nil
+        ) == SQLITE_OK, let immutableDB else {
+            if let immutableDB { sqlite3_close(immutableDB) }
+            throw NativeHistoryImportError.sqlite
+        }
+        return immutableDB
+    }
+
+    private func sqliteRows(databaseURL: URL, sql: String) throws -> [[String: Any]] {
+        let database = try openReadOnlySQLite(url: databaseURL)
         defer { sqlite3_close(database) }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
@@ -701,6 +1107,169 @@ actor NativeHistoryImporter {
             rows.append(row)
         }
         return rows
+    }
+
+    private static func resolveCodexDatabaseURL(
+        in codexDir: URL,
+        preferred: String,
+        prefix: String
+    ) -> URL? {
+        let preferredURL = codexDir.appendingPathComponent(preferred)
+        if FileManager.default.fileExists(atPath: preferredURL.path) {
+            return preferredURL
+        }
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: codexDir,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
+        return entries
+            .filter {
+                $0.pathExtension.lowercased() == "sqlite"
+                    && $0.lastPathComponent.hasPrefix(prefix)
+            }
+            .sorted { lhs, rhs in
+                let leftDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey])
+                    .contentModificationDate) ?? .distantPast
+                let rightDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey])
+                    .contentModificationDate) ?? .distantPast
+                return leftDate > rightDate
+            }
+            .first
+    }
+
+    private static func normalizeCodexPath(_ value: String?) -> String {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return "" }
+        if trimmed.count >= 8,
+           trimmed.prefix(8).lowercased() == #"\\?\unc\"# {
+            return #"\\"# + String(trimmed.dropFirst(8))
+        }
+        if trimmed.hasPrefix(#"\\?\"#) {
+            return String(trimmed.dropFirst(4))
+        }
+        return trimmed
+    }
+
+    private static func resolveCodexRolloutPath(_ normalizedPath: String) -> String {
+        guard !normalizedPath.isEmpty else { return "" }
+        if FileManager.default.fileExists(atPath: normalizedPath) {
+            return normalizedPath
+        }
+        let zstPath = normalizedPath + ".zst"
+        if FileManager.default.fileExists(atPath: zstPath) {
+            return zstPath
+        }
+        return normalizedPath
+    }
+
+    private static func appendCodexMessageIfDistinct(
+        _ messages: inout [ConversationMessage],
+        role: String,
+        content: String,
+        timestamp: String
+    ) {
+        if let prior = messages.last,
+           prior.role == role,
+           prior.content == content {
+            return
+        }
+        messages.append(message(role: role, content: content, timestamp: timestamp))
+    }
+
+    private static func appendCodexToolCall(
+        _ messages: inout [ConversationMessage],
+        tool: ToolCall,
+        timestamp: String
+    ) {
+        if let index = messages.lastIndex(where: { $0.role.lowercased() == "assistant" }) {
+            messages[index] = appending(tool: tool, to: messages[index])
+            return
+        }
+        messages.append(
+            ConversationMessage(
+                id: UUID().uuidString,
+                timestamp: timestamp,
+                role: "assistant",
+                content: "",
+                toolCalls: [tool],
+                metadata: [:]
+            )
+        )
+    }
+
+    @discardableResult
+    private static func applyCodexToolResult(
+        _ messages: inout [ConversationMessage],
+        callID: String,
+        output: String?,
+        status: String
+    ) -> String? {
+        for messageIndex in messages.indices.reversed() {
+            let current = messages[messageIndex]
+            guard let toolIndex = current.toolCalls.firstIndex(where: { $0.id == callID }) else {
+                continue
+            }
+            var updatedTools = current.toolCalls
+            let prior = updatedTools[toolIndex]
+            updatedTools[toolIndex] = ToolCall(
+                id: prior.id,
+                name: prior.name,
+                input: prior.input,
+                output: output,
+                status: status
+            )
+            messages[messageIndex] = ConversationMessage(
+                id: current.id,
+                timestamp: current.timestamp,
+                role: current.role,
+                content: current.content,
+                toolCalls: updatedTools,
+                metadata: current.metadata
+            )
+            return current.id
+        }
+        return nil
+    }
+
+    private static func extractCodexItemText(_ item: [String: Any]) -> String {
+        if let direct = (item["text"] as? String) ?? (item["message"] as? String),
+           !direct.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return direct
+        }
+        if let contentStr = item["content"] as? String {
+            return contentStr
+        }
+        guard let array = item["content"] as? [[String: Any]] else { return "" }
+        let parts = array.compactMap { entry -> String? in
+            if let type = entry["type"] as? String {
+                let lower = type.lowercased()
+                guard lower == "text" || lower == "input_text" || lower == "output_text" else {
+                    return nil
+                }
+            }
+            guard let text = entry["text"] as? String,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            return text
+        }
+        return parts.joined(separator: "\n\n")
+    }
+
+    private static func isMeaningfulCodexResponseUserText(_ text: String) -> Bool {
+        guard meaningfulUserText(text) else { return false }
+        let trimmed = String(text.drop(while: \.isWhitespace))
+        return !trimmed.hasPrefix("# AGENTS.md instructions")
+            && !trimmed.hasPrefix("<environment_context>")
+            && !trimmed.hasPrefix("<app-context>")
+            && !trimmed.hasPrefix("<INSTRUCTIONS>")
+    }
+
+    private static func collapseWhitespace(_ text: String) -> String {
+        text.components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 
     private static func message(
@@ -753,10 +1322,13 @@ actor NativeHistoryImporter {
     }
 
     private static func stringContent(_ value: Any?) -> String? {
-        if let value = value as? String { return value }
-        guard let value else { return nil }
-        if let data = try? JSONSerialization.data(withJSONObject: value),
-           let string = String(data: data, encoding: .utf8) { return string }
+        guard let value, !(value is NSNull) else { return nil }
+        if let string = value as? String { return string }
+        if JSONSerialization.isValidJSONObject(value),
+           let data = try? JSONSerialization.data(withJSONObject: value),
+           let string = String(data: data, encoding: .utf8) {
+            return string
+        }
         return String(describing: value)
     }
 
@@ -801,6 +1373,9 @@ actor NativeHistoryImporter {
         guard !trimmed.isEmpty else { return false }
         return !trimmed.hasPrefix("<environment_context>")
             && !trimmed.hasPrefix("# AGENTS.md instructions")
+            && !trimmed.hasPrefix("<command-name>")
+            && !trimmed.hasPrefix("<local-command")
+            && !trimmed.hasPrefix("<system-reminder>")
     }
 
     private static func outputLooksFailed(_ output: String?) -> Bool {
@@ -812,7 +1387,9 @@ actor NativeHistoryImporter {
 
     private static func usefulTitle(_ title: String?) -> String? {
         guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !title.isEmpty, title.lowercased() != "new thread" else { return nil }
+              !title.isEmpty,
+              title.lowercased() != "new thread",
+              !title.hasPrefix("<") else { return nil }
         return title
     }
 
@@ -828,7 +1405,28 @@ actor NativeHistoryImporter {
     }
 
     private static func isoFromEpoch(_ value: Int) -> String {
-        ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(value)))
+        let seconds = value > 10_000_000_000 ? value / 1_000 : value
+        return ISO8601DateFormatter().string(
+            from: Date(timeIntervalSince1970: TimeInterval(max(0, seconds)))
+        )
+    }
+
+    private static func isoFromEpochAny(_ value: Any?) -> String {
+        if let intVal = value as? Int {
+            return isoFromEpoch(intVal)
+        }
+        if let doubleVal = value as? Double {
+            let seconds = doubleVal > 10_000_000_000 ? doubleVal / 1_000.0 : doubleVal
+            return isoFromEpochDouble(max(0, seconds))
+        }
+        if let text = value as? String {
+            if let num = Double(text) {
+                let seconds = num > 10_000_000_000 ? num / 1_000.0 : num
+                return isoFromEpochDouble(max(0, seconds))
+            }
+            return text
+        }
+        return isoFromEpoch(0)
     }
 
     private static func isoFromEpochDouble(_ value: Double) -> String {
