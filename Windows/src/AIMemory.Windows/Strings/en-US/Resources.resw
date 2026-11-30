@@ -252,7 +252,7 @@
   <data name="TargetProfileOptional" xml:space="preserve"><value>Target profile (optional)</value></data>
   <data name="CreateHandoff" xml:space="preserve"><value>Create Handoff</value></data>
   <data name="Create" xml:space="preserve"><value>Create</value></data>
-  <data name="HandoffConsumed" xml:space="preserve"><value>Handoff marked as consumed.</value></data>
+  <data name="HandoffConsumed" xml:space="preserve"><value>Marked handoff as completed.</value></data>
   <data name="HandoffUpdateFailed" xml:space="preserve"><value>Could not update the handoff: {0}</value></data>
   <data name="TrashSummaryWithCount" xml:space="preserve"><value>{0} recoverable deleted conversations, retained for {1:0} days.</value></data>
   <data name="TrashSummaryRetention" xml:space="preserve"><value>Recoverable deleted conversations are retained for {0} days.</value></data>
@@ -305,7 +305,7 @@
   <data name="MenuCheckUpdates.Text" xml:space="preserve"><value>Check for Updates</value></data>
   <data name="NavigationWorkbench.Content" xml:space="preserve"><value>Workbench</value></data>
   <data name="NavigationHistory.Content" xml:space="preserve"><value>History</value></data>
-  <data name="NavigationMemory.Content" xml:space="preserve"><value>Memory</value></data>
+  <data name="NavigationMemory.Content" xml:space="preserve"><value>Memory &amp; Handoff</value></data>
   <data name="NavigationFavorites.Content" xml:space="preserve"><value>Favorites</value></data>
   <data name="NavigationTrash.Content" xml:space="preserve"><value>Trash</value></data>
 
@@ -388,7 +388,7 @@
   <data name="WorkbenchCurrentSourceCount.Text" xml:space="preserve"><value>Conversations in this source</value></data>
   <data name="WorkbenchAllAgentCount.Text" xml:space="preserve"><value>All Agent conversations</value></data>
   <data name="WorkbenchPendingCount.Text" xml:space="preserve"><value>Review candidates</value></data>
-  <data name="WorkbenchCheckpointCount.Text" xml:space="preserve"><value>Checkpoints</value></data>
+  <data name="WorkbenchCheckpointCount.Text" xml:space="preserve"><value>Checkpoints &amp; Handoffs</value></data>
   <data name="WorkbenchRecentTasks.Text" xml:space="preserve"><value>Recent Tasks</value></data>
   <data name="WorkbenchNoRecent.Text" xml:space="preserve"><value>This source has no conversations yet.</value></data>
   <data name="WorkbenchProjects.Text" xml:space="preserve"><value>Projects</value></data>
@@ -522,8 +522,8 @@
   <data name="MemoryCreateHandoff.Content" xml:space="preserve"><value>Create Handoff</value></data>
   <data name="MemoryHandoffs.Text" xml:space="preserve"><value>Handoff Packets</value></data>
   <data name="MemoryHandoffDetails.Content" xml:space="preserve"><value>View Details</value></data>
-  <data name="MemoryOpenHandoffSource.Content" xml:space="preserve"><value>Open Source Conversation</value></data>
-  <data name="MemoryConsumeHandoff.Content" xml:space="preserve"><value>Mark Consumed</value></data>
+  <data name="MemoryOpenHandoffSource.Content" xml:space="preserve"><value>Source Chat</value></data>
+  <data name="MemoryConsumeHandoff.Content" xml:space="preserve"><value>Mark Handed Off</value></data>
   <data name="AllRepositories" xml:space="preserve"><value>All repositories</value></data>
   <data name="RepositoryPendingCandidates" xml:space="preserve"><value>{0} ({1} pending)</value></data>
   <data name="RejectAllCandidatesTitle" xml:space="preserve"><value>Ignore all pending candidates?</value></data>
@@ -536,9 +536,9 @@
   <data name="HandoffKeyFiles" xml:space="preserve"><value>Key Files</value></data>
   <data name="HandoffCommands" xml:space="preserve"><value>Useful Commands</value></data>
   <data name="HandoffDetailsTitle" xml:space="preserve"><value>Handoff Details</value></data>
-  <data name="CopyHandoff" xml:space="preserve"><value>Copy Handoff</value></data>
+  <data name="CopyHandoff" xml:space="preserve"><value>Copy Handoff Prompt</value></data>
   <data name="OpenSourceConversation" xml:space="preserve"><value>Open Source Conversation</value></data>
-  <data name="HandoffCopied" xml:space="preserve"><value>Handoff content copied.</value></data>
+  <data name="HandoffCopied" xml:space="preserve"><value>Handoff prompt copied. Paste it directly into your target Agent.</value></data>
 
   <data name="TrashTitle.Text" xml:space="preserve"><value>Trash</value></data>
   <data name="TrashSummary.Text" xml:space="preserve"><value>Recoverable records of deleted conversations.</value></data>
@@ -694,4 +694,21 @@
   <data name="CandidateCommittedRefreshFailed" xml:space="preserve"><value>Review was saved, but refreshing failed: {0}. Refresh the list; do not approve again.</value></data>
   <data name="CandidateProcessing" xml:space="preserve"><value>Processing…</value></data>
   <data name="MemoryRefreshFailed" xml:space="preserve"><value>Failed to refresh memory: {0}</value></data>
+  <data name="HandoffCreatedTitle" xml:space="preserve"><value>Handoff Created (Target: {0})</value></data>
+  <data name="HandoffUsageGuide" xml:space="preserve"><value>How to use: Click "Copy Handoff Prompt" and paste it into a new chat in {0} to continue immediately. If connected via AI Memory MCP, it can also read this handoff automatically.</value></data>
+  <data name="HandoffFileLocation" xml:space="preserve"><value>Local File Location</value></data>
+  <data name="HandoffPreviewLabel" xml:space="preserve"><value>Handoff Prompt Preview (Ready to paste into your target AI tool)</value></data>
+  <data name="OpenHandoffLocation" xml:space="preserve"><value>Open File Location</value></data>
+  <data name="HandoffLocationOpened" xml:space="preserve"><value>Revealed handoff file in File Explorer.</value></data>
+  <data name="HandoffStatusPending" xml:space="preserve"><value>Ready to resume</value></data>
+  <data name="HandoffStatusCompleted" xml:space="preserve"><value>Handed off</value></data>
+  <data name="ConversationHandoffHint.Text" xml:space="preserve"><value>Bundle this conversation into a ready-to-paste handoff prompt (.md file) to continue in another AI tool.</value></data>
+  <data name="MemoryRecoveryGuide.Text" xml:space="preserve"><value>How to use: Click "Copy Prompt" on a handoff and paste it into your target AI tool to continue, or click "Details" to open the local .md file. Once resumed, click "Mark Handed Off" to archive.</value></data>
+  <data name="MemoryCopyHandoff.Content" xml:space="preserve"><value>Copy Prompt</value></data>
+  <data name="WorkbenchStatOpenHistory.Text" xml:space="preserve"><value>Open history →</value></data>
+  <data name="WorkbenchStatAllSources.Text" xml:space="preserve"><value>Show all sources →</value></data>
+  <data name="WorkbenchStatOpenReview.Text" xml:space="preserve"><value>Review rules →</value></data>
+  <data name="WorkbenchStatOpenRecovery.Text" xml:space="preserve"><value>Manage handoffs →</value></data>
+  <data name="WorkbenchMoreTools.Header" xml:space="preserve"><value>More Tools &amp; Local Diagnostics</value></data>
+  <data name="NavigationSettings.Content" xml:space="preserve"><value>Settings</value></data>
 </root>

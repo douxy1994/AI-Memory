@@ -96,7 +96,7 @@
             <ScrollViewer x:Name="SettingsContentScroll"
                           Grid.RowSpan="3"
                           Grid.Column="1"
-                          Padding="42,34"
+                          Padding="42,34,42,84"
                           HorizontalScrollMode="Disabled"
                           HorizontalScrollBarVisibility="Disabled">
                 <Grid MaxWidth="920" HorizontalAlignment="Stretch">
@@ -124,6 +124,7 @@
                                 <ComboBox x:Name="LanguageBox"
                                           x:Uid="SettingsLanguage"
                                           Header="界面语言"
+                                          MinWidth="220"
                                           DisplayMemberPath="Label"
                                           SelectionChanged="LanguageBox_SelectionChanged" />
                                 <TextBlock x:Name="LanguageRestartHint"
@@ -134,6 +135,7 @@
                                 <ComboBox x:Name="FontFamilyBox"
                                           x:Uid="SettingsFont"
                                           Header="字体"
+                                          MinWidth="220"
                                           DisplayMemberPath="Label"
                                           SelectionChanged="FontFamilyBox_SelectionChanged" />
                                 <TextBlock x:Uid="SettingsFontHint" Text="字体会立即应用；所选字体未安装时由 Windows 自动回退到系统字体。"
@@ -170,6 +172,9 @@
                                                 Spacing="8"
                                                 VerticalAlignment="Center">
                                         <ToggleSwitch x:Name="StartupToggle"
+                                                      MinWidth="0"
+                                                      OnContent=""
+                                                      OffContent=""
                                                       HorizontalAlignment="Right"
                                                       AutomationProperties.Name="登录时自动启动"
                                                       Toggled="StartupToggle_Toggled" />
@@ -425,6 +430,9 @@
                                     </StackPanel>
                                     <ToggleSwitch x:Name="AutoCaptureToggle"
                                                   Grid.Column="1"
+                                                  MinWidth="0"
+                                                  OnContent=""
+                                                  OffContent=""
                                                   VerticalAlignment="Center" />
                                 </Grid>
                                 <Grid ColumnSpacing="16">
@@ -441,6 +449,9 @@
                                     </StackPanel>
                                     <ToggleSwitch x:Name="AutoBackupToggle"
                                                   Grid.Column="1"
+                                                  MinWidth="0"
+                                                  OnContent=""
+                                                  OffContent=""
                                                   VerticalAlignment="Center" />
                                 </Grid>
                                 <NumberBox x:Name="AutoBackupIntervalBox"
@@ -523,6 +534,10 @@
         <InfoBar x:Name="Feedback"
                  Grid.RowSpan="3"
                  VerticalAlignment="Bottom"
+                 Margin="24,0,80,20"
+                 Background="{ThemeResource SolidSurfaceBrush}"
+                 BorderBrush="{ThemeResource SolidBorderBrush}"
+                 BorderThickness="1"
                  IsOpen="False"
                  IsClosable="True" />
     </Grid>

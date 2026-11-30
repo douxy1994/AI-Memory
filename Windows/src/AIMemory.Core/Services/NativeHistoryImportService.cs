@@ -113,10 +113,12 @@ public sealed class NativeHistoryImportService
 
     private async Task<int> ImportCodexAsync(CancellationToken cancellationToken)
     {
-        var statePath = Path.Combine(_home, ".codex", "state_5.sqlite");
+        var codexDir = Path.Combine(_home, ".codex");
+        var statePath = ResolveCodexDatabasePath(codexDir, "state_5.sqlite", "state_*.sqlite");
         var indexed = new Dictionary<string, CodexIndexEntry>(
             StringComparer.OrdinalIgnoreCase);
-        if (File.Exists(statePath))
+        var knownPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (statePath is not null && File.Exists(statePath))
         {
             var builder = new SqliteConnectionStringBuilder
             {
@@ -129,38 +131,54 @@ public sealed class NativeHistoryImportService
             var command = connection.CreateCommand();
             command.CommandText = """
                 SELECT id,rollout_path,COALESCE(cwd,''),COALESCE(title,''),
-                       created_at,updated_at
+                       created_at,updated_at,COALESCE(source,'')
                 FROM threads
-                WHERE source IS NULL OR substr(ltrim(source),1,12)!='{"subagent":'
                 ORDER BY updated_at DESC;
                 """;
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                var path = reader.IsDBNull(1) ? "" : reader.GetString(1);
-                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) continue;
                 var id = reader.GetString(0);
-                indexed[path] = new CodexIndexEntry(
+                var rawPath = reader.IsDBNull(1) ? "" : reader.GetString(1);
+                var normalizedPath = NormalizeCodexPath(rawPath);
+                var source = reader.GetString(6).TrimStart();
+                if (!string.IsNullOrWhiteSpace(normalizedPath))
+                {
+                    knownPaths.Add(normalizedPath);
+                    if (normalizedPath.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase))
+                    {
+                        knownPaths.Add(normalizedPath + ".zst");
+                    }
+                }
+                if (source.StartsWith("{\"subagent\":", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                var resolvedPath = ResolveCodexRolloutPath(normalizedPath);
+                indexed[id] = new CodexIndexEntry(
                     id,
-                    path,
-                    reader.GetString(2),
+                    resolvedPath,
+                    NormalizeCodexPath(reader.GetString(2)),
                     reader.GetString(3),
                     EpochToIso(reader.GetValue(4)),
                     EpochToIso(reader.GetValue(5)));
             }
         }
 
-        var sessions = Path.Combine(_home, ".codex", "sessions");
+        var sessions = Path.Combine(codexDir, "sessions");
         if (Directory.Exists(sessions))
         {
             foreach (var path in Directory.EnumerateFiles(
                          sessions, "*.jsonl", SearchOption.AllDirectories))
             {
-                if (indexed.ContainsKey(path)) continue;
-                var timestamp = File.GetLastWriteTimeUtc(path);
-                indexed[path] = new CodexIndexEntry(
-                    Path.GetFileNameWithoutExtension(path),
-                    path,
+                var normalizedPath = NormalizeCodexPath(path);
+                if (knownPaths.Contains(normalizedPath)) continue;
+                var id = Path.GetFileNameWithoutExtension(normalizedPath);
+                if (indexed.ContainsKey(id)) continue;
+                var timestamp = File.GetLastWriteTimeUtc(normalizedPath);
+                indexed[id] = new CodexIndexEntry(
+                    id,
+                    normalizedPath,
                     "",
                     "",
                     timestamp.ToString("O"),
@@ -168,22 +186,236 @@ public sealed class NativeHistoryImportService
             }
         }
 
-        var count = 0;
-        foreach (var entry in indexed.Values)
+        var historyPath = ResolveCodexDatabasePath(
+            codexDir, "thread_history_1.sqlite", "thread_history_*.sqlite");
+        SqliteConnection? historyConnection = null;
+        if (historyPath is not null && File.Exists(historyPath))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            try
+            var historyBuilder = new SqliteConnectionStringBuilder
             {
-                var detail = await ParseCodexAsync(entry, cancellationToken);
-                if (detail.Messages.Count == 0) continue;
-                if (await ImportProjectAsync(detail, cancellationToken)) count++;
+                DataSource = historyPath,
+                Mode = SqliteOpenMode.ReadOnly,
+                Cache = SqliteCacheMode.Private,
+            };
+            historyConnection = new SqliteConnection(historyBuilder.ToString());
+            await historyConnection.OpenAsync(cancellationToken);
+        }
+
+        try
+        {
+            var count = 0;
+            foreach (var entry in indexed.Values)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    WebDavConversationDetail? detail = null;
+                    if (historyConnection is not null)
+                    {
+                        detail = await TryParseCodexFromHistoryAsync(
+                            historyConnection, entry, cancellationToken);
+                    }
+                    if ((detail is null || detail.Messages.Count == 0)
+                        && !string.IsNullOrWhiteSpace(entry.Path)
+                        && entry.Path.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
+                        && File.Exists(entry.Path))
+                    {
+                        detail = await ParseCodexAsync(entry, cancellationToken);
+                    }
+                    if (detail is null || detail.Messages.Count == 0) continue;
+                    if (await ImportProjectAsync(detail, cancellationToken)) count++;
+                }
+                catch (JsonException)
+                {
+                    // One malformed rollout must not block importing other sessions.
+                }
             }
-            catch (JsonException)
+            return count;
+        }
+        finally
+        {
+            if (historyConnection is not null)
             {
-                // One malformed rollout must not block importing other sessions.
+                await historyConnection.DisposeAsync();
             }
         }
-        return count;
+    }
+
+    private static string? ResolveCodexDatabasePath(
+        string codexDir,
+        string preferredFileName,
+        string fallbackPattern)
+    {
+        var preferred = Path.Combine(codexDir, preferredFileName);
+        if (File.Exists(preferred)) return preferred;
+        if (!Directory.Exists(codexDir)) return null;
+        return Directory.EnumerateFiles(codexDir, fallbackPattern, SearchOption.TopDirectoryOnly)
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .FirstOrDefault();
+    }
+
+    private static string NormalizeCodexPath(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        var trimmed = value.Trim();
+        if (trimmed.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+        {
+            return @"\\" + trimmed[8..];
+        }
+        if (trimmed.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            return trimmed[4..];
+        }
+        return trimmed;
+    }
+
+    private static string ResolveCodexRolloutPath(string normalizedPath)
+    {
+        if (string.IsNullOrWhiteSpace(normalizedPath)) return "";
+        if (File.Exists(normalizedPath)) return normalizedPath;
+        var zstPath = normalizedPath + ".zst";
+        if (File.Exists(zstPath)) return zstPath;
+        return normalizedPath;
+    }
+
+    private async Task<WebDavConversationDetail?> TryParseCodexFromHistoryAsync(
+        SqliteConnection connection,
+        CodexIndexEntry entry,
+        CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT item_type, item_json, created_at_ms
+            FROM thread_items
+            WHERE thread_id = $threadId
+            ORDER BY rollout_ordinal ASC, created_at_ms ASC;
+            """;
+        command.Parameters.AddWithValue("$threadId", entry.Id);
+
+        var messages = new List<WebDavMessage>();
+        var fileChanges = new List<WebDavFileChange>();
+        var first = entry.CreatedAt;
+        var last = entry.UpdatedAt;
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var itemType = reader.IsDBNull(0) ? "" : reader.GetString(0);
+            var itemJson = reader.IsDBNull(1) ? "" : reader.GetString(1);
+            if (string.IsNullOrWhiteSpace(itemJson)) continue;
+            var timestamp = reader.IsDBNull(2)
+                ? entry.UpdatedAt
+                : EpochToIso(reader.GetValue(2));
+            first = Earlier(first, timestamp);
+            last = Later(last, timestamp);
+
+            using var document = JsonDocument.Parse(itemJson);
+            var root = document.RootElement;
+
+            if (itemType.Equals("userMessage", StringComparison.OrdinalIgnoreCase))
+            {
+                var content = ExtractCodexItemText(root);
+                if (!string.IsNullOrWhiteSpace(content) && MeaningfulUserText(content))
+                {
+                    AppendCodexMessageIfDistinct(messages, "user", content, timestamp);
+                }
+                continue;
+            }
+
+            if (itemType.Equals("agentMessage", StringComparison.OrdinalIgnoreCase))
+            {
+                var content = ExtractCodexItemText(root);
+                if (!string.IsNullOrWhiteSpace(content))
+                {
+                    AppendCodexMessageIfDistinct(messages, "assistant", content, timestamp);
+                }
+                continue;
+            }
+
+            if (itemType.Equals("commandExecution", StringComparison.OrdinalIgnoreCase))
+            {
+                var callId = GetString(root, "id") ?? Guid.NewGuid().ToString();
+                var cmd = GetString(root, "command") ?? "";
+                var output = GetString(root, "aggregatedOutput")
+                    ?? GetString(root, "output");
+                var status = GetString(root, "status")?.Equals("failed", StringComparison.OrdinalIgnoreCase) == true
+                    ? "error"
+                    : "success";
+                AppendToolCall(
+                    messages,
+                    new WebDavToolCall(
+                        callId,
+                        "shell",
+                        ParseJson(JsonSerializer.Serialize(new { command = cmd })),
+                        output,
+                        status),
+                    timestamp);
+                continue;
+            }
+
+            if (itemType.Equals("mcpToolCall", StringComparison.OrdinalIgnoreCase))
+            {
+                var callId = GetString(root, "id") ?? Guid.NewGuid().ToString();
+                var server = GetString(root, "server");
+                var toolName = GetString(root, "tool") ?? "mcp_tool";
+                var fullName = string.IsNullOrWhiteSpace(server) ? toolName : $"{server}.{toolName}";
+                var input = root.TryGetProperty("arguments", out var args)
+                    ? args.Clone()
+                    : EmptyJson();
+                var output = JsonText(root, "result") ?? JsonText(root, "error");
+                var status = GetString(root, "status")?.Equals("failed", StringComparison.OrdinalIgnoreCase) == true
+                    ? "error"
+                    : "success";
+                AppendToolCall(
+                    messages,
+                    new WebDavToolCall(callId, fullName, input, output, status),
+                    timestamp);
+                continue;
+            }
+
+            if (itemType.Equals("fileChange", StringComparison.OrdinalIgnoreCase)
+                && root.TryGetProperty("changes", out var changes)
+                && changes.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var change in changes.EnumerateArray())
+                {
+                    var changedPath = NormalizeCodexPath(GetString(change, "path"));
+                    if (string.IsNullOrWhiteSpace(changedPath)) continue;
+                    var changeType = "modified";
+                    if (change.TryGetProperty("kind", out var kind))
+                    {
+                        var kindType = kind.ValueKind == JsonValueKind.Object
+                            ? GetString(kind, "type")
+                            : kind.ValueKind == JsonValueKind.String
+                                ? kind.GetString()
+                                : null;
+                        changeType = kindType?.ToLowerInvariant() switch
+                        {
+                            "create" or "add" => "created",
+                            "delete" or "remove" => "deleted",
+                            _ => "modified",
+                        };
+                    }
+                    fileChanges.Add(new WebDavFileChange(changedPath, changeType, timestamp, null));
+                }
+            }
+        }
+
+        if (messages.Count == 0) return null;
+
+        var title = UsefulTitle(entry.Title)
+            ?? messages.FirstOrDefault(value => value.Role == "user")?.Content;
+        return new WebDavConversationDetail(
+            entry.Id,
+            "codex",
+            string.IsNullOrWhiteSpace(entry.Cwd) ? "aimemory://unscoped/codex" : entry.Cwd,
+            first,
+            last,
+            Truncate(title, 100),
+            string.IsNullOrWhiteSpace(entry.Path) ? null : entry.Path,
+            $"codex resume {entry.Id}",
+            messages,
+            fileChanges);
     }
 
     private async Task<WebDavConversationDetail> ParseCodexAsync(
@@ -191,8 +423,9 @@ public sealed class NativeHistoryImportService
         CancellationToken cancellationToken)
     {
         var messages = new List<WebDavMessage>();
+        var fallbackMessages = new List<WebDavMessage>();
         var fileChanges = new List<WebDavFileChange>();
-        var cwd = entry.Cwd;
+        var cwd = NormalizeCodexPath(entry.Cwd);
         var first = entry.CreatedAt;
         var last = entry.UpdatedAt;
         await foreach (var line in File.ReadLinesAsync(entry.Path, cancellationToken))
@@ -208,22 +441,50 @@ public sealed class NativeHistoryImportService
             var payloadType = GetString(payload, "type") ?? "";
             if (outerType == "session_meta")
             {
-                cwd = GetString(payload, "cwd") ?? cwd;
+                if (payload.TryGetProperty("source", out var source)
+                    && source.ValueKind == JsonValueKind.Object
+                    && source.TryGetProperty("subagent", out _))
+                {
+                    return new WebDavConversationDetail(
+                        entry.Id,
+                        "codex",
+                        string.IsNullOrWhiteSpace(cwd) ? "aimemory://unscoped/codex" : cwd,
+                        first,
+                        last,
+                        null,
+                        entry.Path,
+                        $"codex resume {entry.Id}",
+                        [],
+                        []);
+                }
+                var metaCwd = NormalizeCodexPath(GetString(payload, "cwd"));
+                if (!string.IsNullOrWhiteSpace(metaCwd)) cwd = metaCwd;
                 fileChanges.AddRange(ReadFileChanges(
                     payload, "aimemory_file_changes", timestamp));
                 continue;
             }
             if (outerType == "response_item"
-                && payloadType == "function_call")
+                && (payloadType == "function_call" || payloadType == "custom_tool_call"))
             {
                 var callId = GetString(payload, "call_id")
                     ?? Guid.NewGuid().ToString();
-                var input = payload.TryGetProperty(
-                    "arguments", out var arguments)
-                    ? arguments.ValueKind == JsonValueKind.String
+                JsonElement input;
+                if (payload.TryGetProperty("arguments", out var arguments))
+                {
+                    input = arguments.ValueKind == JsonValueKind.String
                         ? ParseJson(arguments.GetString())
-                        : arguments.Clone()
-                    : EmptyJson();
+                        : arguments.Clone();
+                }
+                else if (payload.TryGetProperty("input", out var rawInput))
+                {
+                    input = rawInput.ValueKind == JsonValueKind.String
+                        ? ParseJson(rawInput.GetString())
+                        : rawInput.Clone();
+                }
+                else
+                {
+                    input = EmptyJson();
+                }
                 AppendToolCall(
                     messages,
                     new WebDavToolCall(
@@ -236,7 +497,7 @@ public sealed class NativeHistoryImportService
                 continue;
             }
             if (outerType == "response_item"
-                && payloadType == "function_call_output")
+                && (payloadType == "function_call_output" || payloadType == "custom_tool_call_output"))
             {
                 var callId = GetString(payload, "call_id");
                 if (!string.IsNullOrWhiteSpace(callId))
@@ -246,6 +507,44 @@ public sealed class NativeHistoryImportService
                         callId,
                         JsonText(payload, "output"),
                         "success");
+                }
+                continue;
+            }
+            if (outerType == "event_msg"
+                && payloadType == "item_completed"
+                && payload.TryGetProperty("item", out var item)
+                && item.ValueKind == JsonValueKind.Object)
+            {
+                var itemType = GetString(item, "type") ?? "";
+                if (itemType.Equals("UserMessage", StringComparison.OrdinalIgnoreCase))
+                {
+                    var text = ExtractCodexItemText(item);
+                    if (!string.IsNullOrWhiteSpace(text) && MeaningfulUserText(text))
+                    {
+                        AppendCodexMessageIfDistinct(messages, "user", text, timestamp);
+                    }
+                }
+                else if (itemType.Equals("AgentMessage", StringComparison.OrdinalIgnoreCase))
+                {
+                    var text = ExtractCodexItemText(item);
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        AppendCodexMessageIfDistinct(messages, "assistant", text, timestamp);
+                    }
+                }
+                continue;
+            }
+            if (outerType == "response_item" && payloadType == "message")
+            {
+                var msgRole = GetString(payload, "role");
+                if (msgRole is "user" or "assistant")
+                {
+                    var text = ExtractCodexItemText(payload);
+                    if (!string.IsNullOrWhiteSpace(text)
+                        && (msgRole != "user" || IsMeaningfulCodexResponseUserText(text)))
+                    {
+                        AppendCodexMessageIfDistinct(fallbackMessages, msgRole, text, timestamp);
+                    }
                 }
                 continue;
             }
@@ -259,13 +558,12 @@ public sealed class NativeHistoryImportService
             var content = GetString(payload, "message") ?? "";
             if (string.IsNullOrWhiteSpace(content)) continue;
             if (role == "user" && !MeaningfulUserText(content)) continue;
-            if (messages.LastOrDefault() is { } prior
-                && prior.Role == role
-                && prior.Content == content)
-            {
-                continue;
-            }
-            messages.Add(Message(role, content, timestamp));
+            AppendCodexMessageIfDistinct(messages, role, content, timestamp);
+        }
+        var hasTextMessage = messages.Any(m => !string.IsNullOrWhiteSpace(m.Content));
+        if (!hasTextMessage && fallbackMessages.Count > 0)
+        {
+            messages = fallbackMessages;
         }
         var title = UsefulTitle(entry.Title)
             ?? messages.FirstOrDefault(value => value.Role == "user")?.Content;
@@ -280,6 +578,57 @@ public sealed class NativeHistoryImportService
             $"codex resume {entry.Id}",
             messages,
             fileChanges);
+    }
+
+    private static void AppendCodexMessageIfDistinct(
+        List<WebDavMessage> messages,
+        string role,
+        string content,
+        string timestamp)
+    {
+        if (messages.LastOrDefault() is { } prior
+            && prior.Role == role
+            && prior.Content == content)
+        {
+            return;
+        }
+        messages.Add(Message(role, content, timestamp));
+    }
+
+    private static string ExtractCodexItemText(JsonElement item)
+    {
+        var direct = GetString(item, "text") ?? GetString(item, "message");
+        if (!string.IsNullOrWhiteSpace(direct)) return direct;
+        if (!item.TryGetProperty("content", out var content)) return "";
+        if (content.ValueKind == JsonValueKind.String)
+        {
+            return content.GetString() ?? "";
+        }
+        if (content.ValueKind != JsonValueKind.Array) return "";
+        return string.Join(
+            "\n\n",
+            content.EnumerateArray()
+                .Where(value => value.ValueKind == JsonValueKind.Object)
+                .Where(value =>
+                {
+                    var type = GetString(value, "type");
+                    return type is null
+                        || type.Equals("text", StringComparison.OrdinalIgnoreCase)
+                        || type.Equals("input_text", StringComparison.OrdinalIgnoreCase)
+                        || type.Equals("output_text", StringComparison.OrdinalIgnoreCase);
+                })
+                .Select(value => GetString(value, "text"))
+                .Where(value => !string.IsNullOrWhiteSpace(value)));
+    }
+
+    private static bool IsMeaningfulCodexResponseUserText(string value)
+    {
+        if (!MeaningfulUserText(value)) return false;
+        var trimmed = value.TrimStart();
+        return !trimmed.StartsWith("# AGENTS.md instructions", StringComparison.Ordinal)
+            && !trimmed.StartsWith("<environment_context>", StringComparison.Ordinal)
+            && !trimmed.StartsWith("<app-context>", StringComparison.Ordinal)
+            && !trimmed.StartsWith("<INSTRUCTIONS>", StringComparison.Ordinal);
     }
 
     private async Task<int> ImportClaudeAsync(CancellationToken cancellationToken)

@@ -2,7 +2,7 @@
 
 AI Memory 的 Windows 11 原生版本，使用 C#、WinUI 3 与 Windows App SDK 构建。它与 macOS 版本共享产品行为和数据语义，但不使用跨平台 UI，也不会覆盖 macOS 应用或 ChatMem。
 
-当前版本：**0.1.5**（Windows 包版本 **0.1.5.0**），与 macOS 合并发布于同一个 [v0.1.5 Release](https://github.com/douxy1994/AI-Memory/releases/tag/v0.1.5)。
+当前版本：**0.1.6**（Windows 包版本 **0.1.6.0**），发布于 [v0.1.6 Release](https://github.com/douxy1994/AI-Memory/releases/tag/v0.1.6)。
 
 本轮对齐要求见根目录 [`handoff.md`](../handoff.md)：候选审批采用逐候选忙状态、事务内幂等检查与独立审批刷新；默认历史列表、搜索和自动导入按真实项目目录过滤系统临时项目，显式读取、恢复和同步仍保留这些记录。数据库中已有的重复规则不自动整理。
 
@@ -143,7 +143,7 @@ AppxManifest.xml 仍含构建命名空间且缺少 Assets，而 `-DisableDevelop
 ```powershell
 $msix = Get-ChildItem `
   .\Windows\src\AIMemory.Windows\AppPackages `
-  -Recurse -Filter AIMemory.Windows_0.1.5.0_x64.msix |
+  -Recurse -Filter AIMemory.Windows_0.1.6.0_x64.msix |
   Sort-Object LastWriteTime -Descending |
   Select-Object -First 1
 $layout = Join-Path $env:TEMP "AIMemory-msix-layout"
@@ -179,7 +179,7 @@ pwsh .\Windows\scripts\smoke-desktop.ps1 `
 pwsh .\Windows\scripts\build-installer.ps1
 ```
 
-输出位于 `release/0.1.5/AI-Memory-0.1.5-Windows-x64-Setup.exe`，旁边同时生成
+输出位于 `release/0.1.6/AI-Memory-0.1.6-Windows-x64-Setup.exe`，旁边同时生成
 同名 `.sha256` 校验文件。
 
 ## 项目

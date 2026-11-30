@@ -291,7 +291,7 @@ public sealed partial class App : Application
                 return;
             }
             var version = typeof(App).Assembly.GetName().Version?
-                .ToString(3) ?? "0.1.5";
+                .ToString(3) ?? "0.1.6";
             var result = await new UpdateService().CheckAsync(
                 settings.UpdateFeedUrl,
                 version);

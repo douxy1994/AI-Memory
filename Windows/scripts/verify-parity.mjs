@@ -298,13 +298,13 @@ const versionFiles = [
 const versionSource = versionFiles.map((relative) =>
   fs.readFileSync(path.join(root, relative), "utf8")
 ).join("\n");
-for (const marker of ["0.1.5", "0.1.5.0"]) {
+for (const marker of ["0.1.6", "0.1.6.0"]) {
   if (!versionSource.includes(marker)) {
     throw new Error(`Windows version marker is missing: ${marker}`);
   }
 }
-if (/0\.1\.[0-4](?:\.0)?\b/.test(versionSource)) {
-  throw new Error("A stale pre-0.1.5 Windows product version remains.");
+if (/0\.1\.[0-5](?:\.0)?\b/.test(versionSource)) {
+  throw new Error("A stale pre-0.1.6 Windows product version remains.");
 }
 
 const expectedPending = new Set([]);

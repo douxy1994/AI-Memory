@@ -14,7 +14,7 @@ internal static class Program
 {
     private const string PackageName = "com.aimemory.windows";
     private const string DisplayName = "AI Memory";
-    private const string Version = "0.1.5";
+    private const string Version = "0.1.6";
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int MessageBox(
@@ -130,7 +130,7 @@ internal static class Program
                 "Identity Name=\"com.aimemory.windows\"",
                 StringComparison.Ordinal)
             || !manifest.Contains(
-                "Version=\"0.1.5.0\"",
+                "Version=\"0.1.6.0\"",
                 StringComparison.Ordinal)
             || !File.Exists(Path.Combine(
                 packageDirectory,

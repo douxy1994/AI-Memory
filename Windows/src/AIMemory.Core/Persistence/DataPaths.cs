@@ -31,6 +31,7 @@ public static class DataPaths
     public static string SettingsPath => Path.Combine(SupportDirectory, "settings.json");
     public static string TrashDirectory => Path.Combine(SupportDirectory, "trash");
     public static string BackupDirectory => Path.Combine(SupportDirectory, "backups");
+    public static string HandoffDirectory => Path.Combine(SupportDirectory, "handoffs");
     public static string UpdateDirectory => Path.Combine(SupportDirectory, "updates");
     public static string HelperDirectory => Path.Combine(SupportDirectory, "helpers");
     public static string McpHelperPath => Path.Combine(
@@ -62,6 +63,7 @@ public static class DataPaths
         Directory.CreateDirectory(SupportDirectory);
         Directory.CreateDirectory(TrashDirectory);
         Directory.CreateDirectory(BackupDirectory);
+        Directory.CreateDirectory(HandoffDirectory);
         Directory.CreateDirectory(HelperDirectory);
         Directory.CreateDirectory(UpdateDirectory);
     }

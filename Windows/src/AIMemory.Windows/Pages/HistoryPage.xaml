@@ -34,14 +34,17 @@
 
         <TabView Grid.Row="1"
                  HorizontalAlignment="Stretch"
-                 HorizontalContentAlignment="Stretch">
+                 HorizontalContentAlignment="Stretch"
+                 IsAddTabButtonVisible="False"
+                 CanDragTabs="False"
+                 CanReorderTabs="False">
             <TabView.Resources>
                 <Style TargetType="TabViewItem">
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 </Style>
             </TabView.Resources>
             <TabViewItem x:Uid="HistoryConversationsTab" Header="对话" IsClosable="False">
-                <Grid RowSpacing="12">
+                <Grid RowSpacing="12" Padding="0,8,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -51,67 +54,83 @@
                              x:Uid="HistorySearch"
                              PlaceholderText="搜索本地历史"
                              TextChanged="SearchBox_TextChanged" />
-                    <CommandBar Grid.Row="1"
-                                Background="Transparent"
-                                DefaultLabelPosition="Right"
-                                IsOpen="False">
-                        <CommandBar.Content>
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <ComboBox x:Name="SourceBox"
-                                          x:Uid="HistorySourceFilter"
-                                          Header="来源"
-                                          Width="180"
-                                          DisplayMemberPath="Label"
-                                          SelectionChanged="SourceBox_SelectionChanged" />
-                                <DropDownButton x:Name="ProjectFilterButton"
-                                                x:Uid="HistoryProjectFilter"
-                                                Content="全部项目" />
-                                <ComboBox x:Name="ArrangeBox"
-                                          x:Uid="HistoryArrange"
-                                          Header="排列"
-                                          Width="160"
-                                          DisplayMemberPath="Label"
-                                          SelectionChanged="ArrangeBox_SelectionChanged" />
-                                <ComboBox x:Name="SortBox"
-                                          x:Uid="HistorySort"
-                                          Header="排序"
-                                          Width="180"
-                                          DisplayMemberPath="Label"
-                                          SelectionChanged="SortBox_SelectionChanged" />
-                            </StackPanel>
-                        </CommandBar.Content>
-                        <AppBarButton x:Name="BeginSelectionButton"
-                                      x:Uid="HistoryBeginSelection"
-                                      Label="批量选择"
-                                      Click="BeginSelection_Click">
-                            <AppBarButton.Icon>
-                                <SymbolIcon Symbol="SelectAll" />
-                            </AppBarButton.Icon>
-                        </AppBarButton>
-                        <AppBarButton x:Name="CancelSelectionButton"
-                                      x:Uid="HistoryCancelSelection"
-                                      Label="取消"
-                                      Visibility="Collapsed"
-                                      Click="CancelSelection_Click">
-                            <AppBarButton.Icon>
-                                <SymbolIcon Symbol="Cancel" />
-                            </AppBarButton.Icon>
-                        </AppBarButton>
-                        <AppBarButton x:Name="TrashSelectedButton"
-                                      x:Uid="HistoryTrashSelected"
-                                      Label="移到回收站"
-                                      Visibility="Collapsed"
-                                      IsEnabled="False"
-                                      Click="TrashSelected_Click">
-                            <AppBarButton.Icon>
-                                <SymbolIcon Symbol="Delete" />
-                            </AppBarButton.Icon>
-                        </AppBarButton>
-                    </CommandBar>
+                    <Grid Grid.Row="1" ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" MaxWidth="160" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" MaxWidth="150" />
+                                <ColumnDefinition Width="*" MaxWidth="160" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="SourceBox"
+                                      x:Uid="HistorySourceFilter"
+                                      Header="来源"
+                                      HorizontalAlignment="Stretch"
+                                      DisplayMemberPath="Label"
+                                      SelectionChanged="SourceBox_SelectionChanged" />
+                            <DropDownButton x:Name="ProjectFilterButton"
+                                            Grid.Column="1"
+                                            x:Uid="HistoryProjectFilter"
+                                            Content="全部项目"
+                                            VerticalAlignment="Bottom" />
+                            <ComboBox x:Name="ArrangeBox"
+                                      Grid.Column="2"
+                                      x:Uid="HistoryArrange"
+                                      Header="排列"
+                                      HorizontalAlignment="Stretch"
+                                      DisplayMemberPath="Label"
+                                      SelectionChanged="ArrangeBox_SelectionChanged" />
+                            <ComboBox x:Name="SortBox"
+                                      Grid.Column="3"
+                                      x:Uid="HistorySort"
+                                      Header="排序"
+                                      HorizontalAlignment="Stretch"
+                                      DisplayMemberPath="Label"
+                                      SelectionChanged="SortBox_SelectionChanged" />
+                        </Grid>
+                        <CommandBar Grid.Column="1"
+                                    VerticalAlignment="Bottom"
+                                    Background="Transparent"
+                                    DefaultLabelPosition="Right"
+                                    IsOpen="False">
+                            <AppBarButton x:Name="BeginSelectionButton"
+                                          x:Uid="HistoryBeginSelection"
+                                          Label="批量选择"
+                                          Click="BeginSelection_Click">
+                                <AppBarButton.Icon>
+                                    <SymbolIcon Symbol="SelectAll" />
+                                </AppBarButton.Icon>
+                            </AppBarButton>
+                            <AppBarButton x:Name="CancelSelectionButton"
+                                          x:Uid="HistoryCancelSelection"
+                                          Label="取消"
+                                          Visibility="Collapsed"
+                                          Click="CancelSelection_Click">
+                                <AppBarButton.Icon>
+                                    <SymbolIcon Symbol="Cancel" />
+                                </AppBarButton.Icon>
+                            </AppBarButton>
+                            <AppBarButton x:Name="TrashSelectedButton"
+                                          x:Uid="HistoryTrashSelected"
+                                          Label="移到回收站"
+                                          Visibility="Collapsed"
+                                          IsEnabled="False"
+                                          Click="TrashSelected_Click">
+                                <AppBarButton.Icon>
+                                    <SymbolIcon Symbol="Delete" />
+                                </AppBarButton.Icon>
+                            </AppBarButton>
+                        </CommandBar>
+                    </Grid>
                     <ListView x:Name="ConversationList"
                               Grid.Row="2"
                               SelectionMode="None"
                               IsItemClickEnabled="True"
+                              ItemContainerStyle="{ThemeResource CardListViewItemStyle}"
                               SelectionChanged="ConversationList_SelectionChanged"
                               ItemClick="ConversationList_ItemClick">
                         <ListView.GroupStyle>
@@ -156,24 +175,32 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Spacing="4">
-                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
                                                 <Border Style="{ThemeResource TagChipStyle}"
                                                         VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding SourceAgent}"
                                                                Foreground="{ThemeResource AIMemoryGreenBrush}"
                                                                FontSize="12" />
                                                 </Border>
-                                                <TextBlock Text="{Binding Summary}"
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding Summary}"
                                                            FontWeight="SemiBold"
                                                            VerticalAlignment="Center"
+                                                           MaxLines="1"
                                                            TextTrimming="CharacterEllipsis" />
-                                            </StackPanel>
+                                            </Grid>
                                             <TextBlock Text="{Binding RepoId}"
                                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                                       MaxLines="1"
                                                        TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                         <TextBlock Grid.Column="1"
                                                    Text="{Binding UpdatedAt}"
+                                                   VerticalAlignment="Center"
                                                    Foreground="{ThemeResource SubtleTextBrush}" />
                                     </Grid>
                                 </Border>
@@ -193,7 +220,9 @@
 
             <TabViewItem x:Uid="HistoryMemoryTab" Header="记忆" IsClosable="False">
                 <ListView x:Name="MemoryList"
+                          Padding="0,8,0,56"
                           IsItemClickEnabled="True"
+                          ItemContainerStyle="{ThemeResource CardListViewItemStyle}"
                           ItemClick="MemoryList_ItemClick">
                     <ListView.ItemTemplate>
                         <DataTemplate>
@@ -330,7 +359,9 @@
 
             <TabViewItem x:Uid="HistoryCheckpointsTab" Header="检查点" IsClosable="False">
                 <ListView x:Name="CheckpointList"
+                          Padding="0,8,0,56"
                           IsItemClickEnabled="True"
+                          ItemContainerStyle="{ThemeResource CardListViewItemStyle}"
                           ItemClick="CheckpointList_ItemClick">
                     <ListView.ItemTemplate>
                         <DataTemplate>
@@ -354,7 +385,9 @@
 
             <TabViewItem x:Uid="HistoryHandoffsTab" Header="交接" IsClosable="False">
                 <ListView x:Name="HandoffList"
+                          Padding="0,8,0,56"
                           IsItemClickEnabled="True"
+                          ItemContainerStyle="{ThemeResource CardListViewItemStyle}"
                           ItemClick="HandoffList_ItemClick">
                     <ListView.ItemTemplate>
                         <DataTemplate>
@@ -378,7 +411,9 @@
 
             <TabViewItem x:Uid="HistoryRunsTab" Header="运行" IsClosable="False">
                 <ListView x:Name="RunList"
+                          Padding="0,8,0,56"
                           IsItemClickEnabled="True"
+                          ItemContainerStyle="{ThemeResource CardListViewItemStyle}"
                           ItemClick="RunList_ItemClick">
                     <ListView.ItemTemplate>
                         <DataTemplate>
@@ -403,7 +438,9 @@
 
             <TabViewItem x:Uid="HistoryArtifactsTab" Header="产物" IsClosable="False">
                 <ListView x:Name="ArtifactList"
+                          Padding="0,8,0,56"
                           IsItemClickEnabled="True"
+                          ItemContainerStyle="{ThemeResource CardListViewItemStyle}"
                           ItemClick="ArtifactList_ItemClick">
                     <ListView.ItemTemplate>
                         <DataTemplate>
@@ -428,7 +465,9 @@
 
             <TabViewItem x:Uid="HistoryEpisodesTab" Header="经历" IsClosable="False">
                 <ListView x:Name="EpisodeList"
+                          Padding="0,8,0,56"
                           IsItemClickEnabled="True"
+                          ItemContainerStyle="{ThemeResource CardListViewItemStyle}"
                           ItemClick="EpisodeList_ItemClick">
                     <ListView.ItemTemplate>
                         <DataTemplate>
@@ -453,7 +492,9 @@
 
             <TabViewItem x:Uid="HistoryWikiTab" Header="Wiki" IsClosable="False">
                 <ListView x:Name="WikiList"
+                          Padding="0,8,0,56"
                           IsItemClickEnabled="True"
+                          ItemContainerStyle="{ThemeResource CardListViewItemStyle}"
                           ItemClick="WikiList_ItemClick">
                     <ListView.ItemTemplate>
                         <DataTemplate>
@@ -476,7 +517,9 @@
             <TabViewItem x:Uid="HistoryGraphTab" Header="实体图谱" IsClosable="False">
                 <Grid>
                     <ListView x:Name="EntityList"
+                              Padding="0,8,0,56"
                               IsItemClickEnabled="True"
+                              ItemContainerStyle="{ThemeResource CardListViewItemStyle}"
                               ItemClick="EntityList_ItemClick">
                         <ListView.ItemTemplate>
                             <DataTemplate>
@@ -487,20 +530,28 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Spacing="5">
-                                            <StackPanel Orientation="Horizontal"
-                                                        Spacing="8">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
                                                 <TextBlock Text="{Binding EntityName}"
-                                                           FontWeight="SemiBold" />
-                                                <Border Style="{ThemeResource TagChipStyle}"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                                <Border Grid.Column="1"
+                                                        Style="{ThemeResource TagChipStyle}"
                                                         VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding Kind}"
                                                                Foreground="{ThemeResource AIMemoryGreenBrush}"
                                                                FontSize="12" />
                                                 </Border>
-                                                <TextBlock Text="{Binding MentionLabel}"
+                                                <TextBlock Grid.Column="2"
+                                                           Text="{Binding MentionLabel}"
                                                            Foreground="{ThemeResource SubtleTextBrush}"
                                                            VerticalAlignment="Center" />
-                                            </StackPanel>
+                                            </Grid>
                                             <TextBlock Text="{Binding RelationshipLabel}"
                                                        TextWrapping="Wrap" />
                                             <TextBlock Text="{Binding RepositoryRoot}"
@@ -533,6 +584,10 @@
         <InfoBar x:Name="Feedback"
                  Grid.RowSpan="2"
                  VerticalAlignment="Bottom"
+                 Margin="0,0,64,0"
+                 Background="{ThemeResource SolidSurfaceBrush}"
+                 BorderBrush="{ThemeResource SolidBorderBrush}"
+                 BorderThickness="1"
                  IsOpen="False"
                  IsClosable="True" />
     </Grid>

@@ -178,7 +178,10 @@ public sealed partial class SidebarView : UserControl
         return new TreeViewNode
         {
             Content = new SidebarNode(
-                marker + conversation.Summary,
+                marker + string.Join(
+                    " ",
+                    (conversation.Summary ?? "").Split(
+                        (char[]?)null, StringSplitOptions.RemoveEmptyEntries)),
                 conversation.SourceAgent
                     + " · "
                     + conversation.UpdatedAt.LocalDateTime
@@ -442,18 +445,16 @@ public sealed partial class SidebarView : UserControl
 
     private void UpdateToolbar()
     {
-        BulkSelectIcon.Source = SidebarIcon(
-            _bulkSelectionMode
-                ? "sidebar-cancel.svg"
-                : "sidebar-select.svg");
+        BulkSelectIcon.Glyph = _bulkSelectionMode
+            ? "\uE711"
+            : "\uE762";
         TrashSelectedButton.Visibility = _bulkSelectionMode
             ? Visibility.Visible
             : Visibility.Collapsed;
         TrashSelectedButton.IsEnabled = _selectedConversationIds.Count > 0;
-        CollapseProjectsIcon.Source = SidebarIcon(
-            _allProjectsCollapsed
-                ? "sidebar-expand.svg"
-                : "sidebar-collapse.svg");
+        CollapseProjectsIcon.Glyph = _allProjectsCollapsed
+            ? "\uE740"
+            : "\uE16A";
         ManageMachineGroupsButton.IsEnabled =
             ConversationListProjectionService.Projects(_conversations)
                 .Count > 0;
@@ -478,9 +479,6 @@ public sealed partial class SidebarView : UserControl
         ToolTipService.SetToolTip(button, label);
         AutomationProperties.SetName(button, label);
     }
-
-    private static SvgImageSource SidebarIcon(string fileName) =>
-        new(new Uri($"ms-appx:///Assets/Icons/{fileName}"));
 
     private void NavWorkbench_Click(object sender, RoutedEventArgs args) =>
         _window?.NavigateTo("workbench");

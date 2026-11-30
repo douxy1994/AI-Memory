@@ -240,6 +240,14 @@ public sealed partial class MainWindow : Window
             new SettingsNavigation(this, category));
     }
 
+    public void OpenMemoryTab(int tabIndex)
+    {
+        if (!_isStartupComplete) return;
+        ContentFrame.Navigate(
+            typeof(MemoryPage),
+            new MemoryNavigation(this, tabIndex));
+    }
+
     public void OpenConversationFromSidebar(ConversationSummary conversation)
     {
         if (!_isStartupComplete) return;
@@ -494,6 +502,7 @@ public sealed partial class MainWindow : Window
 
     private void BeginGlobalSyncProgress(string message)
     {
+        GlobalProgressCard.Visibility = Visibility.Visible;
         GlobalProgress.Visibility = Visibility.Visible;
         GlobalProgressText.Text = message;
         GlobalProgressText.Visibility = Visibility.Visible;
@@ -518,6 +527,7 @@ public sealed partial class MainWindow : Window
 
     private void EndGlobalSyncProgress()
     {
+        GlobalProgressCard.Visibility = Visibility.Collapsed;
         GlobalProgress.Visibility = Visibility.Collapsed;
         GlobalProgressText.Visibility = Visibility.Collapsed;
         GlobalProgressText.Text = "";

@@ -46,9 +46,13 @@
             </Grid>
         </Border>
 
-        <TabView x:Name="MemoryTabs" Grid.Row="1">
+        <TabView x:Name="MemoryTabs"
+                 Grid.Row="1"
+                 IsAddTabButtonVisible="False"
+                 CanDragTabs="False"
+                 CanReorderTabs="False">
             <TabViewItem x:Uid="MemoryReviewTab" Header="待复核" IsClosable="False">
-                <Grid RowSpacing="8">
+                <Grid RowSpacing="8" Padding="0,8,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
@@ -59,12 +63,19 @@
                             HorizontalAlignment="Right"
                             Style="{ThemeResource GhostPillButtonStyle}"
                             Click="RejectAllCandidates_Click" />
-                    <ListView x:Name="CandidateList" Grid.Row="1">
+                    <ListView x:Name="CandidateList"
+                              Grid.Row="1"
+                              Padding="0,0,0,56"
+                              ItemContainerStyle="{ThemeResource CardListViewItemStyle}">
                         <ListView.ItemTemplate>
                             <DataTemplate>
                                 <Border Style="{ThemeResource CardStyle}" Margin="0,4">
                                     <StackPanel Spacing="8">
-                                        <Grid>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal"
                                                         Spacing="8">
                                                 <Border Style="{ThemeResource TagChipStyle}">
@@ -78,7 +89,8 @@
                                                                FontSize="12" />
                                                 </Border>
                                             </StackPanel>
-                                            <TextBlock Text="{Binding ConfidenceLabel}"
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding ConfidenceLabel}"
                                                        Foreground="{ThemeResource SubtleTextBrush}"
                                                        FontSize="12"
                                                        HorizontalAlignment="Right"
@@ -145,7 +157,9 @@
             </TabViewItem>
 
             <TabViewItem x:Uid="MemoryApprovedTab" Header="已批准规则" IsClosable="False">
-                <ListView x:Name="ApprovedList">
+                <ListView x:Name="ApprovedList"
+                          Padding="0,8,0,56"
+                          ItemContainerStyle="{ThemeResource CardListViewItemStyle}">
                     <ListView.ItemTemplate>
                         <DataTemplate>
                             <Border Style="{ThemeResource CardStyle}" Margin="0,4">
@@ -178,7 +192,9 @@
 
             <TabViewItem x:Uid="MemoryConflictsTab" Header="记忆冲突" IsClosable="False">
                 <Grid>
-                    <ListView x:Name="ConflictList">
+                    <ListView x:Name="ConflictList"
+                              Padding="0,8,0,56"
+                              ItemContainerStyle="{ThemeResource CardListViewItemStyle}">
                         <ListView.ItemTemplate>
                             <DataTemplate>
                                 <Border Style="{ThemeResource CardStyle}" Margin="0,4">
@@ -224,79 +240,145 @@
             </TabViewItem>
 
             <TabViewItem x:Uid="MemoryRecoveryTab" Header="检查点与交接" IsClosable="False">
-                <Grid ColumnSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Spacing="8">
-                        <TextBlock x:Uid="MemoryCheckpoints" Text="检查点" FontSize="18" FontWeight="SemiBold" />
-                        <ListView x:Name="CheckpointList">
-                            <ListView.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Style="{ThemeResource CardStyle}" Margin="0,4">
-                                        <StackPanel Spacing="6">
-                                            <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            <TextBlock Text="{Binding SourceAgent}"
-                                                       Foreground="{ThemeResource SubtleTextBrush}" />
-                                            <TextBlock Text="{Binding ResumeCommand}"
-                                                       FontFamily="Cascadia Mono"
-                                                       IsTextSelectionEnabled="True"
-                                                       TextWrapping="Wrap" />
-                                            <Button x:Uid="MemoryCreateHandoff" Content="创建交接包"
-                                                    HorizontalAlignment="Right"
-                                                    Tag="{Binding}"
-                                                    Style="{ThemeResource PrimaryPillButtonStyle}"
-                                                    Click="PromoteCheckpoint_Click" />
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Spacing="8">
-                        <TextBlock x:Uid="MemoryHandoffs" Text="交接包" FontSize="18" FontWeight="SemiBold" />
-                        <ListView x:Name="HandoffList">
-                            <ListView.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Style="{ThemeResource CardStyle}" Margin="0,4">
-                                        <StackPanel Spacing="6">
-                                            <TextBlock Text="{Binding CurrentGoal}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            <TextBlock Text="{Binding Route}"
-                                                       Foreground="{ThemeResource SubtleTextBrush}" />
-                                            <TextBlock Text="{Binding Status}"
-                                                       Foreground="{ThemeResource SubtleTextBrush}" />
-                                            <StackPanel Orientation="Horizontal"
+                <Grid RowSpacing="12" Padding="0,8,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border Style="{ThemeResource HintBannerStyle}">
+                        <TextBlock x:Uid="MemoryRecoveryGuide"
+                                   Text="使用说明：点交接包的「复制提示词」直接粘贴给目标 AI 工具的新对话即可接续工作，或点「查看详情」打开本地 .md 文件；接手完成后可点「标记已接手」归档。"
+                                   TextWrapping="Wrap" />
+                    </Border>
+                    <Grid Grid.Row="1" ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Uid="MemoryCheckpoints" Text="检查点" FontSize="18" FontWeight="SemiBold" />
+                            <ListView x:Name="CheckpointList"
+                                      Grid.Row="1"
+                                      Padding="0,0,0,56"
+                                      ItemContainerStyle="{ThemeResource CardListViewItemStyle}">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{ThemeResource CardStyle}" Margin="0,4">
+                                            <StackPanel Spacing="6">
+                                                <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding SourceAgent}"
+                                                           Foreground="{ThemeResource SubtleTextBrush}" />
+                                                <TextBlock Text="{Binding ResumeCommand}"
+                                                           FontFamily="Cascadia Mono"
+                                                           IsTextSelectionEnabled="True"
+                                                           TextWrapping="Wrap" />
+                                                <Button x:Uid="MemoryCreateHandoff" Content="创建交接包"
                                                         HorizontalAlignment="Right"
-                                                        Spacing="8">
-                                                <Button x:Uid="MemoryHandoffDetails"
-                                                        Content="查看详情"
                                                         Tag="{Binding}"
-                                                        Style="{ThemeResource GhostPillButtonStyle}"
-                                                        Click="ShowHandoffDetails_Click" />
-                                                <Button x:Uid="MemoryOpenHandoffSource"
-                                                        Content="打开来源对话"
-                                                        Tag="{Binding}"
-                                                        Style="{ThemeResource GhostPillButtonStyle}"
-                                                        Click="OpenHandoffSource_Click" />
-                                                <Button x:Uid="MemoryConsumeHandoff"
-                                                        Content="标记已消费"
-                                                        Tag="{Binding}"
-                                                        IsEnabled="{Binding CanConsume}"
                                                         Style="{ThemeResource PrimaryPillButtonStyle}"
-                                                        Click="ConsumeHandoff_Click" />
+                                                        Click="PromoteCheckpoint_Click" />
                                             </StackPanel>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                    </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </Grid>
+                        <Grid Grid.Column="1" RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Uid="MemoryHandoffs" Text="交接包" FontSize="18" FontWeight="SemiBold" />
+                            <ListView x:Name="HandoffList"
+                                      Grid.Row="1"
+                                      Padding="0,0,0,56"
+                                      ItemContainerStyle="{ThemeResource CardListViewItemStyle}">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{ThemeResource CardStyle}" Margin="0,4">
+                                            <StackPanel Spacing="8">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding CurrentGoal}" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                                    <Border Grid.Column="1" Style="{ThemeResource TagChipStyle}" VerticalAlignment="Top">
+                                                        <TextBlock Text="{Binding StatusLabel}"
+                                                                   Foreground="{ThemeResource AIMemoryGreenBrush}"
+                                                                   FontSize="12" />
+                                                    </Border>
+                                                </Grid>
+                                                <TextBlock Text="{Binding Route}"
+                                                           Foreground="{ThemeResource SubtleTextBrush}" />
+                                                <Grid ColumnSpacing="6" RowSpacing="6">
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                    </Grid.RowDefinitions>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Button x:Uid="MemoryCopyHandoff"
+                                                            Content="复制提示词"
+                                                            Tag="{Binding}"
+                                                            Style="{ThemeResource PrimaryPillButtonStyle}"
+                                                            HorizontalAlignment="Stretch"
+                                                            FontSize="12"
+                                                            Padding="8,5"
+                                                            Click="CopyHandoff_Click" />
+                                                    <Button x:Uid="MemoryHandoffDetails"
+                                                            Grid.Column="1"
+                                                            Content="查看详情"
+                                                            Tag="{Binding}"
+                                                            Style="{ThemeResource GhostPillButtonStyle}"
+                                                            HorizontalAlignment="Stretch"
+                                                            FontSize="12"
+                                                            Padding="8,5"
+                                                            Click="ShowHandoffDetails_Click" />
+                                                    <Button x:Uid="MemoryOpenHandoffSource"
+                                                            Grid.Row="1"
+                                                            Content="来源对话"
+                                                            Tag="{Binding}"
+                                                            Style="{ThemeResource GhostPillButtonStyle}"
+                                                            HorizontalAlignment="Stretch"
+                                                            FontSize="12"
+                                                            Padding="8,5"
+                                                            Click="OpenHandoffSource_Click" />
+                                                    <Button x:Uid="MemoryConsumeHandoff"
+                                                            Grid.Row="1"
+                                                            Grid.Column="1"
+                                                            Content="标记已接手"
+                                                            Tag="{Binding}"
+                                                            IsEnabled="{Binding CanConsume}"
+                                                            ToolTipService.ToolTip="目标 Agent 接手并继续后，可标记为已接手以归档"
+                                                            Style="{ThemeResource GhostPillButtonStyle}"
+                                                            HorizontalAlignment="Stretch"
+                                                            FontSize="12"
+                                                            Padding="8,5"
+                                                            Click="ConsumeHandoff_Click" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </Grid>
+                    </Grid>
                 </Grid>
             </TabViewItem>
         </TabView>
         <InfoBar x:Name="Feedback"
                  Grid.Row="2"
+                 Margin="0,0,64,0"
+                 Background="{ThemeResource SolidSurfaceBrush}"
+                 BorderBrush="{ThemeResource SolidBorderBrush}"
+                 BorderThickness="1"
                  IsOpen="False"
                  IsClosable="True" />
     </Grid>

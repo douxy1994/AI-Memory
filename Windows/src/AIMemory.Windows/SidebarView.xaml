@@ -60,10 +60,9 @@
                         Background="Transparent"
                         BorderThickness="0"
                         Click="BulkSelect_Click">
-                    <ImageIcon x:Name="BulkSelectIcon"
-                               Source="ms-appx:///Assets/Icons/sidebar-select.svg"
-                               Width="16"
-                               Height="16" />
+                    <FontIcon x:Name="BulkSelectIcon"
+                              Glyph="&#xE762;"
+                              FontSize="15" />
                 </Button>
                 <Button x:Name="TrashSelectedButton"
                         Width="28"
@@ -74,9 +73,8 @@
                         Visibility="Collapsed"
                         IsEnabled="False"
                         Click="TrashSelected_Click">
-                    <ImageIcon Source="ms-appx:///Assets/Icons/sidebar-trash.svg"
-                               Width="16"
-                               Height="16" />
+                    <FontIcon Glyph="&#xE74D;"
+                              FontSize="15" />
                 </Button>
                 <Button x:Name="CollapseProjectsButton"
                         Width="28"
@@ -85,10 +83,9 @@
                         Background="Transparent"
                         BorderThickness="0"
                         Click="CollapseProjects_Click">
-                    <ImageIcon x:Name="CollapseProjectsIcon"
-                               Source="ms-appx:///Assets/Icons/sidebar-collapse.svg"
-                               Width="16"
-                               Height="16" />
+                    <FontIcon x:Name="CollapseProjectsIcon"
+                              Glyph="&#xE16A;"
+                              FontSize="15" />
                 </Button>
                 <Button x:Name="ManageMachineGroupsButton"
                         Width="28"
@@ -97,9 +94,8 @@
                         Background="Transparent"
                         BorderThickness="0"
                         Click="ManageMachineGroups_Click">
-                    <ImageIcon Source="ms-appx:///Assets/Icons/sidebar-machines.svg"
-                               Width="16"
-                               Height="16" />
+                    <FontIcon Glyph="&#xE7F4;"
+                              FontSize="15" />
                 </Button>
                 <Button x:Name="OrganizeButton"
                         Width="28"
@@ -111,9 +107,8 @@
                         <MenuFlyout x:Name="OrganizeMenu"
                                     Opening="OrganizeMenu_Opening" />
                     </Button.Flyout>
-                    <ImageIcon Source="ms-appx:///Assets/Icons/sidebar-organize.svg"
-                               Width="16"
-                               Height="16" />
+                    <FontIcon Glyph="&#xE8CB;"
+                              FontSize="15" />
                 </Button>
             </StackPanel>
         </Grid>
@@ -123,9 +118,14 @@
                   Background="Transparent"
                   CanReorderItems="False"
                   ItemInvoked="ProjectTree_ItemInvoked">
+            <TreeView.ItemContainerStyle>
+                <Style TargetType="TreeViewItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                </Style>
+            </TreeView.ItemContainerStyle>
             <TreeView.ItemTemplate>
                 <DataTemplate>
-                    <Grid ColumnSpacing="8">
+                    <Grid ColumnSpacing="8" Padding="0,2,8,2">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -134,11 +134,13 @@
                                     VerticalAlignment="Center">
                             <TextBlock Text="{Binding Content.Title}"
                                        FontWeight="{Binding Content.TitleWeight}"
+                                       MaxLines="1"
                                        TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{Binding Content.Subtitle}"
                                        Visibility="{Binding Content.SubtitleVisibility}"
                                        Foreground="{ThemeResource SubtleTextBrush}"
                                        FontSize="12"
+                                       MaxLines="1"
                                        TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                         <Border Grid.Column="1"
@@ -157,25 +159,69 @@
         </TreeView>
 
         <Grid Grid.Row="4"
-              ColumnSpacing="8"
+              ColumnSpacing="6"
+              RowSpacing="6"
               BorderThickness="0,1,0,0"
               BorderBrush="{ThemeResource CardBorderBrush}"
               Padding="0,10,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition />
-                    <ColumnDefinition />
-                </Grid.ColumnDefinitions>
-                <Button x:Uid="NavigationFavorites"
-                        Content="收藏"
-                        Style="{ThemeResource GhostPillButtonStyle}"
-                        HorizontalAlignment="Stretch"
-                        Click="NavFavorites_Click" />
-                <Button x:Uid="NavigationTrash"
-                        Grid.Column="1"
-                        Content="回收站"
-                        Style="{ThemeResource GhostPillButtonStyle}"
-                        HorizontalAlignment="Stretch"
-                        Click="NavTrash_Click" />
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition />
+                <ColumnDefinition />
+            </Grid.ColumnDefinitions>
+            <Button x:Uid="NavigationWorkbench"
+                    Content="工作台"
+                    Style="{ThemeResource GhostPillButtonStyle}"
+                    Padding="8,6"
+                    FontSize="12"
+                    HorizontalAlignment="Stretch"
+                    Click="NavWorkbench_Click" />
+            <Button x:Uid="NavigationHistory"
+                    Grid.Column="1"
+                    Content="历史"
+                    Style="{ThemeResource GhostPillButtonStyle}"
+                    Padding="8,6"
+                    FontSize="12"
+                    HorizontalAlignment="Stretch"
+                    Click="NavHistory_Click" />
+            <Button x:Uid="NavigationMemory"
+                    Grid.Column="2"
+                    Content="记忆交接"
+                    Style="{ThemeResource GhostPillButtonStyle}"
+                    Padding="8,6"
+                    FontSize="12"
+                    HorizontalAlignment="Stretch"
+                    Click="NavMemory_Click" />
+            <Button x:Uid="NavigationFavorites"
+                    Grid.Row="1"
+                    Content="收藏"
+                    Style="{ThemeResource GhostPillButtonStyle}"
+                    Padding="8,6"
+                    FontSize="12"
+                    HorizontalAlignment="Stretch"
+                    Click="NavFavorites_Click" />
+            <Button x:Uid="NavigationTrash"
+                    Grid.Row="1"
+                    Grid.Column="1"
+                    Content="回收站"
+                    Style="{ThemeResource GhostPillButtonStyle}"
+                    Padding="8,6"
+                    FontSize="12"
+                    HorizontalAlignment="Stretch"
+                    Click="NavTrash_Click" />
+            <Button x:Uid="NavigationSettings"
+                    Grid.Row="1"
+                    Grid.Column="2"
+                    Content="设置"
+                    Style="{ThemeResource GhostPillButtonStyle}"
+                    Padding="8,6"
+                    FontSize="12"
+                    HorizontalAlignment="Stretch"
+                    Click="NavSettings_Click" />
         </Grid>
     </Grid>
 </UserControl>

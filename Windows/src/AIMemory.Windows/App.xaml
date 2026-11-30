@@ -15,23 +15,75 @@
 
             <!-- macOS design tokens; light/dark follow the system theme -->
             <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Default">
+                    <Color x:Key="AIMemoryWindow">#F3F7EE</Color>
+                    <Color x:Key="AIMemorySidebar">#F6F8F2</Color>
+                    <Color x:Key="AIMemoryCard">#F0FFFFFF</Color>
+                    <Color x:Key="AIMemorySolidSurface">#FFFFFF</Color>
+                    <Color x:Key="AIMemoryCardBorder">#14000000</Color>
+                    <Color x:Key="AIMemorySolidBorder">#24000000</Color>
+                    <Color x:Key="AIMemorySubtleText">#6B786E</Color>
+                    <Color x:Key="AIMemoryHintBanner">#FBF6E4</Color>
+                    <Color x:Key="AIMemoryGreenSoft">#1F3A8F64</Color>
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#3A8F64" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#2F7A54" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#266646" />
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#3A8F64" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#2F7A54" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#266646" />
+                </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <Color x:Key="AIMemoryWindow">#F3F7EE</Color>
                     <Color x:Key="AIMemorySidebar">#F6F8F2</Color>
                     <Color x:Key="AIMemoryCard">#F0FFFFFF</Color>
+                    <Color x:Key="AIMemorySolidSurface">#FFFFFF</Color>
                     <Color x:Key="AIMemoryCardBorder">#14000000</Color>
+                    <Color x:Key="AIMemorySolidBorder">#24000000</Color>
                     <Color x:Key="AIMemorySubtleText">#6B786E</Color>
                     <Color x:Key="AIMemoryHintBanner">#FBF6E4</Color>
                     <Color x:Key="AIMemoryGreenSoft">#1F3A8F64</Color>
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#3A8F64" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#2F7A54" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#266646" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#E6FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#3A8F64" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#2F7A54" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#266646" />
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#3A8F64" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#2F7A54" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#266646" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <Color x:Key="AIMemoryWindow">#1E241E</Color>
                     <Color x:Key="AIMemorySidebar">#232B23</Color>
                     <Color x:Key="AIMemoryCard">#293129</Color>
+                    <Color x:Key="AIMemorySolidSurface">#2C352C</Color>
                     <Color x:Key="AIMemoryCardBorder">#3A4436</Color>
+                    <Color x:Key="AIMemorySolidBorder">#52624E</Color>
                     <Color x:Key="AIMemorySubtleText">#9AA596</Color>
                     <Color x:Key="AIMemoryHintBanner">#3A3626</Color>
                     <Color x:Key="AIMemoryGreenSoft">#3D2F9E68</Color>
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#3A8F64" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#47A575" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#2F7A54" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#E6FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#3A8F64" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#47A575" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#2F7A54" />
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#3A8F64" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#47A575" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#2F7A54" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -40,7 +92,9 @@
             <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{ThemeResource AIMemoryWindow}" />
             <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="{ThemeResource AIMemorySidebar}" />
             <SolidColorBrush x:Key="CardBackgroundBrush" Color="{ThemeResource AIMemoryCard}" />
+            <SolidColorBrush x:Key="SolidSurfaceBrush" Color="{ThemeResource AIMemorySolidSurface}" />
             <SolidColorBrush x:Key="CardBorderBrush" Color="{ThemeResource AIMemoryCardBorder}" />
+            <SolidColorBrush x:Key="SolidBorderBrush" Color="{ThemeResource AIMemorySolidBorder}" />
             <SolidColorBrush x:Key="SubtleTextBrush" Color="{ThemeResource AIMemorySubtleText}" />
             <SolidColorBrush x:Key="HintBannerBrush" Color="{ThemeResource AIMemoryHintBanner}" />
             <SolidColorBrush x:Key="AIMemoryGreenSoftBrush" Color="{ThemeResource AIMemoryGreenSoft}" />
@@ -88,10 +142,10 @@
                 <Setter Property="Padding" Value="8,2" />
             </Style>
 
-            <Style x:Key="PrimaryPillButtonStyle" TargetType="Button">
-                <Setter Property="Background" Value="{ThemeResource AIMemoryGreenBrush}" />
+            <Style x:Key="PrimaryPillButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+                <Setter Property="Background" Value="{StaticResource AIMemoryGreenBrush}" />
                 <Setter Property="Foreground" Value="#FFFFFF" />
-                <Setter Property="BorderBrush" Value="{ThemeResource AIMemoryGreenBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource AIMemoryGreenBrush}" />
                 <Setter Property="CornerRadius" Value="8" />
                 <Setter Property="Padding" Value="14,7" />
             </Style>
@@ -102,14 +156,18 @@
                 <Setter Property="CornerRadius" Value="8" />
                 <Setter Property="Padding" Value="14,7" />
             </Style>
-            <Style x:Key="BackFabStyle" TargetType="Button">
-                <Setter Property="Background" Value="{ThemeResource AIMemoryGreenBrush}" />
-                <Setter Property="Foreground" Value="#FFFFFF" />
-                <Setter Property="BorderBrush" Value="{ThemeResource AIMemoryGreenBrush}" />
+            <Style x:Key="BackFabStyle" TargetType="Button" BasedOn="{StaticResource PrimaryPillButtonStyle}">
                 <Setter Property="CornerRadius" Value="22" />
                 <Setter Property="Width" Value="44" />
                 <Setter Property="Height" Value="44" />
                 <Setter Property="Padding" Value="0" />
+            </Style>
+            <Style x:Key="CardListViewItemStyle" TargetType="ListViewItem">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>

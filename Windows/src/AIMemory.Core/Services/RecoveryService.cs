@@ -332,6 +332,38 @@ public sealed class RecoveryService(AIMemoryDatabase database)
             }
         }
 
+        var recentSummaryCmd = connection.CreateCommand();
+        recentSummaryCmd.Transaction = (Microsoft.Data.Sqlite.SqliteTransaction)transaction;
+        recentSummaryCmd.CommandText = """
+            SELECT role, content FROM messages
+            WHERE conversation_id=$conversation AND length(trim(content)) > 0
+            ORDER BY timestamp DESC, rowid DESC LIMIT 6;
+            """;
+        recentSummaryCmd.Parameters.AddWithValue("$conversation", checkpoint.ConversationId);
+        var doneItems = new List<string>();
+        await using (var reader = await recentSummaryCmd.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var role = reader.GetString(0);
+                var text = CollapseWhitespace(reader.GetString(1));
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                var prefix = role.Equals("user", StringComparison.OrdinalIgnoreCase)
+                    ? "用户："
+                    : "助手：";
+                var snippet = text.Length <= 180 ? text : text[..180] + "…";
+                doneItems.Add(prefix + snippet);
+            }
+        }
+        doneItems.Reverse();
+
+        var nextItems = new List<string>();
+        if (!string.IsNullOrWhiteSpace(checkpoint.ResumeCommand))
+        {
+            nextItems.Add($"如需在原工具继续，可运行：{checkpoint.ResumeCommand}");
+        }
+        nextItems.Add($"在目标 Agent（{toAgent.Trim()}）中打开同一项目目录，结合上述进展与涉及文件继续任务。");
+
         var insert = connection.CreateCommand();
         insert.Transaction = (Microsoft.Data.Sqlite.SqliteTransaction)transaction;
         insert.CommandText = """
@@ -340,16 +372,20 @@ public sealed class RecoveryService(AIMemoryDatabase database)
               next_json,key_files_json,commands_json,related_memories_json,
               related_episodes_json,created_at,status,target_profile,
               checkpoint_id,compression_strategy,consumed_at,consumed_by)
-            VALUES($id,$repo,$from,$to,$goal,'[]','[]',$files,$commands,
+            VALUES($id,$repo,$from,$to,$goal,$done,$next,$files,$commands,
                    '[]','[]',$now,'draft',$profile,$checkpoint,
                    'source-backed',NULL,NULL);
             UPDATE checkpoints SET handoff_id=$id WHERE checkpoint_id=$checkpoint;
             """;
+        var doneJson = JsonSerializer.Serialize(doneItems);
+        var nextJson = JsonSerializer.Serialize(nextItems);
         insert.Parameters.AddWithValue("$id", id);
         insert.Parameters.AddWithValue("$repo", checkpoint.RepoId);
         insert.Parameters.AddWithValue("$from", checkpoint.SourceAgent);
         insert.Parameters.AddWithValue("$to", toAgent.Trim().ToLowerInvariant());
         insert.Parameters.AddWithValue("$goal", checkpoint.Summary);
+        insert.Parameters.AddWithValue("$done", doneJson);
+        insert.Parameters.AddWithValue("$next", nextJson);
         insert.Parameters.AddWithValue("$files", JsonSerializer.Serialize(paths));
         insert.Parameters.AddWithValue(
             "$commands", JsonSerializer.Serialize(commandValues));
@@ -366,9 +402,110 @@ public sealed class RecoveryService(AIMemoryDatabase database)
         return new HandoffRecord(
             id, checkpoint.RepoId, checkpoint.SourceAgent,
             toAgent.Trim().ToLowerInvariant(), checkpoint.Summary,
-            "[]", "[]", JsonSerializer.Serialize(paths),
+            doneJson, nextJson, JsonSerializer.Serialize(paths),
             JsonSerializer.Serialize(commandValues), "draft",
             targetProfile, checkpoint.Id, now);
+    }
+
+    public async Task<(string FilePath, string Markdown)> ExportHandoffMarkdownAsync(
+        HandoffRecord handoff,
+        string? projectDirectory = null,
+        string? resumeCommand = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(projectDirectory) || string.IsNullOrWhiteSpace(resumeCommand))
+        {
+            await using var connection = database.OpenConnection();
+            if (string.IsNullOrWhiteSpace(projectDirectory))
+            {
+                var repoCmd = connection.CreateCommand();
+                repoCmd.CommandText = "SELECT repo_root FROM repos WHERE repo_id=$repo LIMIT 1;";
+                repoCmd.Parameters.AddWithValue("$repo", handoff.RepoId);
+                projectDirectory = await repoCmd.ExecuteScalarAsync(cancellationToken) as string;
+            }
+            if (string.IsNullOrWhiteSpace(resumeCommand) && !string.IsNullOrWhiteSpace(handoff.CheckpointId))
+            {
+                var cpCmd = connection.CreateCommand();
+                cpCmd.CommandText = "SELECT resume_command FROM checkpoints WHERE checkpoint_id=$id LIMIT 1;";
+                cpCmd.Parameters.AddWithValue("$id", handoff.CheckpointId);
+                resumeCommand = await cpCmd.ExecuteScalarAsync(cancellationToken) as string;
+            }
+        }
+
+        var markdown = BuildHandoffMarkdown(handoff, projectDirectory, resumeCommand);
+        Directory.CreateDirectory(DataPaths.HandoffDirectory);
+        var shortId = handoff.Id.Length >= 8 ? handoff.Id[..8] : handoff.Id;
+        var existing = Directory.EnumerateFiles(
+                DataPaths.HandoffDirectory,
+                $"handoff-*-{shortId}.md")
+            .FirstOrDefault();
+        var filePath = existing ?? Path.Combine(
+            DataPaths.HandoffDirectory,
+            $"handoff-{DateTimeOffset.Now:yyyyMMdd-HHmmss}-{shortId}.md");
+        await File.WriteAllTextAsync(filePath, markdown, cancellationToken);
+        return (filePath, markdown);
+    }
+
+    public static string BuildHandoffMarkdown(
+        HandoffRecord handoff,
+        string? projectDirectory = null,
+        string? resumeCommand = null)
+    {
+        var lines = new List<string>
+        {
+            "请基于以下来自 AI Memory 的交接包继续当前任务：",
+            "",
+            $"# {CollapseWhitespace(handoff.CurrentGoal)}",
+            "",
+            $"- **交接路径**：{handoff.FromAgent} → {handoff.ToAgent}",
+        };
+        if (!string.IsNullOrWhiteSpace(projectDirectory))
+        {
+            lines.Add($"- **项目目录**：`{projectDirectory}`");
+        }
+        if (!string.IsNullOrWhiteSpace(resumeCommand))
+        {
+            lines.Add($"- **原工具恢复命令**：`{resumeCommand}`");
+        }
+        lines.Add($"- **创建时间**：{handoff.CreatedAt}");
+
+        AppendSection("最近进展与对话摘要", ParseJsonArray(handoff.DoneJson));
+        AppendSection("建议下一步", ParseJsonArray(handoff.NextJson));
+        AppendSection("涉及文件", ParseJsonArray(handoff.KeyFilesJson), code: true);
+        AppendSection("相关命令", ParseJsonArray(handoff.CommandsJson), code: true);
+
+        return string.Join(Environment.NewLine, lines) + Environment.NewLine;
+
+        void AppendSection(string heading, IReadOnlyList<string> items, bool code = false)
+        {
+            if (items.Count == 0) return;
+            lines.Add("");
+            lines.Add($"## {heading}");
+            foreach (var item in items)
+            {
+                lines.Add(code ? $"- `{item}`" : $"- {item}");
+            }
+        }
+    }
+
+    private static IReadOnlyList<string> ParseJsonArray(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<string[]>(json) ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private static string CollapseWhitespace(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        return string.Join(
+            " ",
+            value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     }
 
     public async Task MarkHandoffConsumedAsync(

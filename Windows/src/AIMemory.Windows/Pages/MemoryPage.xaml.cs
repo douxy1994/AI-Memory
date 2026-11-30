@@ -97,7 +97,14 @@ public sealed partial class MemoryPage : Page
 
     protected override async void OnNavigatedTo(NavigationEventArgs args)
     {
-        _window = (MainWindow)args.Parameter;
+        var navigation = args.Parameter as MemoryNavigation;
+        _window = navigation?.Window ?? (MainWindow)args.Parameter;
+        if (navigation is not null
+            && navigation.TabIndex >= 0
+            && navigation.TabIndex < MemoryTabs.TabItems.Count)
+        {
+            MemoryTabs.SelectedIndex = navigation.TabIndex;
+        }
         _memory = new MemoryGovernanceService(_window.Database);
         _recovery = new RecoveryService(_window.Database);
         _governance = new RepositoryGovernanceService(_window.Database);
@@ -534,14 +541,38 @@ public sealed partial class MemoryPage : Page
         }
         try
         {
-            await _recovery.CreateHandoffAsync(
+            var handoff = await _recovery.CreateHandoffAsync(
                 checkpoint, target.Id, profile.Text);
+            var (filePath, markdown) = await _recovery.ExportHandoffMarkdownAsync(
+                handoff,
+                resumeCommand: checkpoint.ResumeCommand);
             await ReloadAsync();
-            Show(
-                LocalizationService.Format(
-                    "HandoffCreated",
-                    target.Label),
-                InfoBarSeverity.Success);
+            var outcome = await HandoffDialogHelper.ShowAsync(
+                XamlRoot,
+                LocalizationService.Format("HandoffCreatedTitle", target.Label),
+                handoff,
+                filePath,
+                markdown);
+            if (outcome == HandoffDialogOutcome.Copied)
+            {
+                Show(
+                    LocalizationService.Get("HandoffCopied"),
+                    InfoBarSeverity.Success);
+            }
+            else if (outcome == HandoffDialogOutcome.OpenedLocation)
+            {
+                Show(
+                    LocalizationService.Get("HandoffLocationOpened"),
+                    InfoBarSeverity.Success);
+            }
+            else
+            {
+                Show(
+                    LocalizationService.Format(
+                        "HandoffCreated",
+                        target.Label),
+                    InfoBarSeverity.Success);
+            }
         }
         catch (Exception exception)
         {
@@ -578,6 +609,31 @@ public sealed partial class MemoryPage : Page
         }
     }
 
+    private async void CopyHandoff_Click(
+        object sender,
+        RoutedEventArgs args)
+    {
+        if (_recovery is null
+            || sender is not Button { Tag: HandoffRow handoff })
+        {
+            return;
+        }
+        try
+        {
+            var (_, markdown) = await _recovery.ExportHandoffMarkdownAsync(handoff.Value);
+            HandoffDialogHelper.CopyText(markdown);
+            Show(
+                LocalizationService.Get("HandoffCopied"),
+                InfoBarSeverity.Success);
+        }
+        catch (Exception exception)
+        {
+            Show(
+                LocalizationService.Format("HandoffUpdateFailed", exception.Message),
+                InfoBarSeverity.Error);
+        }
+    }
+
     private async void ShowHandoffDetails_Click(
         object sender,
         RoutedEventArgs args)
@@ -590,57 +646,34 @@ public sealed partial class MemoryPage : Page
 
     private async Task ShowHandoffDetailsAsync(HandoffRow handoff)
     {
-        var content = new StackPanel { Spacing = 12 };
-        AddHandoffSection(
-            content,
-            LocalizationService.Get("HandoffCurrentGoal"),
-            [handoff.Value.CurrentGoal]);
-        AddHandoffSection(
-            content,
-            LocalizationService.Get("HandoffDone"),
-            ParseStringArray(handoff.Value.DoneJson));
-        AddHandoffSection(
-            content,
-            LocalizationService.Get("HandoffNext"),
-            ParseStringArray(handoff.Value.NextJson));
-        AddHandoffSection(
-            content,
-            LocalizationService.Get("HandoffKeyFiles"),
-            ParseStringArray(handoff.Value.KeyFilesJson),
-            monospace: true);
-        AddHandoffSection(
-            content,
-            LocalizationService.Get("HandoffCommands"),
-            ParseStringArray(handoff.Value.CommandsJson),
-            monospace: true);
-        var dialog = new ContentDialog
+        if (_recovery is null) return;
+        try
         {
-            XamlRoot = XamlRoot,
-            Title = LocalizationService.Get("HandoffDetailsTitle"),
-            Content = new ScrollViewer
+            var (filePath, markdown) = await _recovery.ExportHandoffMarkdownAsync(handoff.Value);
+            var outcome = await HandoffDialogHelper.ShowAsync(
+                XamlRoot,
+                LocalizationService.Get("HandoffDetailsTitle"),
+                handoff.Value,
+                filePath,
+                markdown);
+            if (outcome == HandoffDialogOutcome.Copied)
             {
-                Content = content,
-                MinWidth = 520,
-                MaxHeight = 560,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            },
-            PrimaryButtonText = LocalizationService.Get("CopyHandoff"),
-            SecondaryButtonText =
-                LocalizationService.Get("OpenSourceConversation"),
-            CloseButtonText = LocalizationService.Get("Done"),
-            DefaultButton = ContentDialogButton.Close,
-        };
-        switch (await dialog.ShowAsync())
-        {
-            case ContentDialogResult.Primary:
-                CopyText(HandoffText(handoff.Value));
                 Show(
                     LocalizationService.Get("HandoffCopied"),
                     InfoBarSeverity.Success);
-                break;
-            case ContentDialogResult.Secondary:
-                await OpenHandoffSourceAsync(handoff);
-                break;
+            }
+            else if (outcome == HandoffDialogOutcome.OpenedLocation)
+            {
+                Show(
+                    LocalizationService.Get("HandoffLocationOpened"),
+                    InfoBarSeverity.Success);
+            }
+        }
+        catch (Exception exception)
+        {
+            Show(
+                LocalizationService.Format("HandoffUpdateFailed", exception.Message),
+                InfoBarSeverity.Error);
         }
     }
 
@@ -704,16 +737,17 @@ public sealed partial class MemoryPage : Page
         });
         foreach (var value in values)
         {
-            section.Children.Add(new TextBlock
+            var block = new TextBlock
             {
                 Text = $"• {value}",
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true,
-                FontFamily = monospace
-                    ? new Microsoft.UI.Xaml.Media.FontFamily(
-                        "Cascadia Mono")
-                    : null,
-            });
+            };
+            if (monospace)
+            {
+                block.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono");
+            }
+            section.Children.Add(block);
         }
         content.Children.Add(section);
     }
@@ -781,9 +815,18 @@ public sealed record HandoffRow(
     string Route,
     bool CanConsume)
 {
-    public string CurrentGoal => Value.CurrentGoal;
+    public string CurrentGoal => string.Join(
+        " ",
+        Value.CurrentGoal.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     public string Status => Value.Status;
+    public string StatusLabel => Value.Status.Equals("consumed", StringComparison.OrdinalIgnoreCase)
+        ? LocalizationService.Get("HandoffStatusCompleted")
+        : LocalizationService.Get("HandoffStatusPending");
 }
+
+public sealed record MemoryNavigation(
+    MainWindow Window,
+    int TabIndex);
 
 public sealed record RepositoryOption(
     string? Id,

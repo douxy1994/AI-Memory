@@ -17,9 +17,11 @@
                     <Border Background="{ThemeResource AIMemoryGreenSoftBrush}"
                             CornerRadius="22"
                             Padding="6">
-                        <Image Source="Assets/Square150x150Logo.png"
-                               Width="96"
-                               Height="96" />
+                        <Border Width="96" Height="96" CornerRadius="16">
+                            <Border.Background>
+                                <ImageBrush ImageSource="ms-appx:///Assets/Square150x150Logo.png" Stretch="UniformToFill" />
+                            </Border.Background>
+                        </Border>
                     </Border>
                     <TextBlock Text="AI Memory"
                                FontFamily="Segoe UI Variable Display"
@@ -53,9 +55,7 @@
                     <Button Style="{ThemeResource GhostPillButtonStyle}"
                             Click="GitHub_Click">
                         <StackPanel Orientation="Horizontal" Spacing="7">
-                            <Image Source="Assets/GitHubMark.svg"
-                                   Width="16"
-                                   Height="16" />
+                            <FontIcon Glyph="&#xE774;" FontSize="14" />
                             <TextBlock x:Uid="AboutGitHub" Text="GitHub" />
                         </StackPanel>
                     </Button>
@@ -96,6 +96,9 @@
                             </StackPanel>
                             <ToggleSwitch x:Name="AutoUpdateToggle"
                                           Grid.Column="1"
+                                          MinWidth="0"
+                                          OnContent=""
+                                          OffContent=""
                                           VerticalAlignment="Center" />
                         </Grid>
                         <TextBox x:Name="UpdateFeedBox"

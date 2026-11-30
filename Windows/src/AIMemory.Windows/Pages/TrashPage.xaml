@@ -111,6 +111,10 @@
         <InfoBar x:Name="Feedback"
                  Grid.RowSpan="2"
                  VerticalAlignment="Bottom"
+                 Margin="0,0,64,0"
+                 Background="{ThemeResource SolidSurfaceBrush}"
+                 BorderBrush="{ThemeResource SolidBorderBrush}"
+                 BorderThickness="1"
                  IsOpen="False"
                  IsClosable="True" />
     </Grid>

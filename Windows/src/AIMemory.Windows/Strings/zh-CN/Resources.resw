@@ -252,7 +252,7 @@
   <data name="TargetProfileOptional" xml:space="preserve"><value>目标配置（可选）</value></data>
   <data name="CreateHandoff" xml:space="preserve"><value>创建交接包</value></data>
   <data name="Create" xml:space="preserve"><value>创建</value></data>
-  <data name="HandoffConsumed" xml:space="preserve"><value>交接包已标记为已消费。</value></data>
+  <data name="HandoffConsumed" xml:space="preserve"><value>已标记为已接手。</value></data>
   <data name="HandoffUpdateFailed" xml:space="preserve"><value>更新交接包失败：{0}</value></data>
   <data name="TrashSummaryWithCount" xml:space="preserve"><value>已删除对话的可恢复记录（{0} 条，保留 {1:0} 天）。</value></data>
   <data name="TrashSummaryRetention" xml:space="preserve"><value>已删除对话的可恢复记录（保留 {0} 天）。</value></data>
@@ -305,7 +305,7 @@
   <data name="MenuCheckUpdates.Text" xml:space="preserve"><value>检查更新</value></data>
   <data name="NavigationWorkbench.Content" xml:space="preserve"><value>工作台</value></data>
   <data name="NavigationHistory.Content" xml:space="preserve"><value>历史</value></data>
-  <data name="NavigationMemory.Content" xml:space="preserve"><value>记忆</value></data>
+  <data name="NavigationMemory.Content" xml:space="preserve"><value>记忆交接</value></data>
   <data name="NavigationFavorites.Content" xml:space="preserve"><value>收藏</value></data>
   <data name="NavigationTrash.Content" xml:space="preserve"><value>回收站</value></data>
 
@@ -388,7 +388,7 @@
   <data name="WorkbenchCurrentSourceCount.Text" xml:space="preserve"><value>本来源对话</value></data>
   <data name="WorkbenchAllAgentCount.Text" xml:space="preserve"><value>全 Agent 对话</value></data>
   <data name="WorkbenchPendingCount.Text" xml:space="preserve"><value>待审候选</value></data>
-  <data name="WorkbenchCheckpointCount.Text" xml:space="preserve"><value>检查点</value></data>
+  <data name="WorkbenchCheckpointCount.Text" xml:space="preserve"><value>检查点与交接</value></data>
   <data name="WorkbenchRecentTasks.Text" xml:space="preserve"><value>最近任务</value></data>
   <data name="WorkbenchNoRecent.Text" xml:space="preserve"><value>该来源还没有对话。</value></data>
   <data name="WorkbenchProjects.Text" xml:space="preserve"><value>项目</value></data>
@@ -522,8 +522,8 @@
   <data name="MemoryCreateHandoff.Content" xml:space="preserve"><value>创建交接包</value></data>
   <data name="MemoryHandoffs.Text" xml:space="preserve"><value>交接包</value></data>
   <data name="MemoryHandoffDetails.Content" xml:space="preserve"><value>查看详情</value></data>
-  <data name="MemoryOpenHandoffSource.Content" xml:space="preserve"><value>打开来源对话</value></data>
-  <data name="MemoryConsumeHandoff.Content" xml:space="preserve"><value>标记已消费</value></data>
+  <data name="MemoryOpenHandoffSource.Content" xml:space="preserve"><value>来源对话</value></data>
+  <data name="MemoryConsumeHandoff.Content" xml:space="preserve"><value>标记已接手</value></data>
   <data name="AllRepositories" xml:space="preserve"><value>全部仓库</value></data>
   <data name="RepositoryPendingCandidates" xml:space="preserve"><value>{0}（{1} 条待审）</value></data>
   <data name="RejectAllCandidatesTitle" xml:space="preserve"><value>忽略全部待审候选？</value></data>
@@ -536,9 +536,9 @@
   <data name="HandoffKeyFiles" xml:space="preserve"><value>关键文件</value></data>
   <data name="HandoffCommands" xml:space="preserve"><value>可用命令</value></data>
   <data name="HandoffDetailsTitle" xml:space="preserve"><value>交接详情</value></data>
-  <data name="CopyHandoff" xml:space="preserve"><value>复制交接内容</value></data>
+  <data name="CopyHandoff" xml:space="preserve"><value>复制交接提示词</value></data>
   <data name="OpenSourceConversation" xml:space="preserve"><value>打开来源对话</value></data>
-  <data name="HandoffCopied" xml:space="preserve"><value>交接内容已复制。</value></data>
+  <data name="HandoffCopied" xml:space="preserve"><value>交接提示词已复制到剪贴板，可直接粘贴给目标 Agent。</value></data>
 
   <data name="TrashTitle.Text" xml:space="preserve"><value>回收站</value></data>
   <data name="TrashSummary.Text" xml:space="preserve"><value>已删除对话的可恢复记录。</value></data>
@@ -694,4 +694,21 @@
   <data name="CandidateCommittedRefreshFailed" xml:space="preserve"><value>审批已写入，但列表刷新失败：{0}。请刷新列表，无需重复批准。</value></data>
   <data name="CandidateProcessing" xml:space="preserve"><value>处理中…</value></data>
   <data name="MemoryRefreshFailed" xml:space="preserve"><value>刷新记忆失败：{0}</value></data>
+  <data name="HandoffCreatedTitle" xml:space="preserve"><value>交接包已创建（目标：{0}）</value></data>
+  <data name="HandoffUsageGuide" xml:space="preserve"><value>使用方法：点击「复制交接提示词」，直接粘贴到目标 Agent（{0}）的新对话中即可接续工作；若目标 Agent 已接入 AI Memory MCP，也可自动读取。</value></data>
+  <data name="HandoffFileLocation" xml:space="preserve"><value>本地文件位置</value></data>
+  <data name="HandoffPreviewLabel" xml:space="preserve"><value>交接提示词预览（可直接复制粘贴给目标 AI 工具）</value></data>
+  <data name="OpenHandoffLocation" xml:space="preserve"><value>打开文件位置</value></data>
+  <data name="HandoffLocationOpened" xml:space="preserve"><value>已在文件资源管理器中定位交接包文件。</value></data>
+  <data name="HandoffStatusPending" xml:space="preserve"><value>待接手</value></data>
+  <data name="HandoffStatusCompleted" xml:space="preserve"><value>已接手归档</value></data>
+  <data name="ConversationHandoffHint.Text" xml:space="preserve"><value>把当前对话整理成一份交接提示词（保存为 .md 文件），可直接复制粘贴给另一个 AI 工具继续做。</value></data>
+  <data name="MemoryRecoveryGuide.Text" xml:space="preserve"><value>使用说明：点交接包的「复制提示词」直接粘贴给目标 AI 工具的新对话即可接续工作，或点「查看详情」打开本地 .md 文件；接手完成后可点「标记已接手」归档。</value></data>
+  <data name="MemoryCopyHandoff.Content" xml:space="preserve"><value>复制提示词</value></data>
+  <data name="WorkbenchStatOpenHistory.Text" xml:space="preserve"><value>打开历史 →</value></data>
+  <data name="WorkbenchStatAllSources.Text" xml:space="preserve"><value>显示全部来源 →</value></data>
+  <data name="WorkbenchStatOpenReview.Text" xml:space="preserve"><value>打开待复核 →</value></data>
+  <data name="WorkbenchStatOpenRecovery.Text" xml:space="preserve"><value>管理交接包 →</value></data>
+  <data name="WorkbenchMoreTools.Header" xml:space="preserve"><value>更多工具与本机环境状态</value></data>
+  <data name="NavigationSettings.Content" xml:space="preserve"><value>设置</value></data>
 </root>

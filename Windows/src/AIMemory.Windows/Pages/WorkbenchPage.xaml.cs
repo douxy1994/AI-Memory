@@ -169,7 +169,12 @@ public sealed partial class WorkbenchPage : Page
         HeroConversationCount.Text = LocalizationService.Format(
             "ConversationCount",
             filtered.Count);
-        var recent = filtered.Take(8).ToArray();
+        var recent = filtered.Take(8)
+            .Select(value => value with
+            {
+                Summary = SingleLine(value.Summary),
+            })
+            .ToArray();
         RecentConversationList.ItemsSource = recent;
         NoRecentText.Visibility = recent.Length == 0
             ? Visibility.Visible
@@ -238,7 +243,26 @@ public sealed partial class WorkbenchPage : Page
         _window?.NavigateTo("favorites");
 
     private void OpenMemory_Click(object sender, RoutedEventArgs args) =>
-        _window?.NavigateTo("memory");
+        _window?.OpenMemoryTab(0);
+
+    private void OpenRecovery_Click(object sender, RoutedEventArgs args) =>
+        _window?.OpenMemoryTab(3);
+
+    private void ShowAllSources_Click(object sender, RoutedEventArgs args)
+    {
+        if (SourceFilterBox.ItemsSource is IReadOnlyList<SourceFilter> options
+            && options.Count > 0)
+        {
+            SourceFilterBox.SelectedItem = options[0];
+        }
+    }
+
+    private static string SingleLine(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? ""
+            : string.Join(
+                " ",
+                value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private void SwitchRecommendedAgent_Click(
         object sender,
@@ -492,7 +516,7 @@ public sealed partial class WorkbenchPage : Page
         catch
         {
             return typeof(WorkbenchPage).Assembly.GetName().Version?
-                .ToString(3) ?? "0.1.5";
+                .ToString(3) ?? "0.1.6";
         }
     }
 }
@@ -507,7 +531,9 @@ public sealed class WorkbenchInsightRow
         Conversation = value.Conversation;
         Title = string.IsNullOrWhiteSpace(Conversation.Summary)
             ? LocalizationService.Get("UntitledConversation")
-            : Conversation.Summary;
+            : string.Join(
+                " ",
+                Conversation.Summary.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         Detail = LocalizationService.Format(
             "WorkbenchInsightDetail",
             Conversation.SourceAgent,
@@ -539,7 +565,9 @@ public sealed class ProjectRow
         : ProjectPath.TrimEnd('\\', '/').Split('\\', '/').Last();
     public string LatestTitle => string.IsNullOrWhiteSpace(Latest.Summary)
         ? LocalizationService.Get("UntitledConversation")
-        : Latest.Summary;
+        : string.Join(
+            " ",
+            Latest.Summary.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     public string CountLabel =>
         LocalizationService.Format("ConversationCount", Count);
 }

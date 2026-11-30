@@ -35,7 +35,7 @@ try {
 
     $msix = Get-ChildItem `
         (Join-Path $root "Windows/src/AIMemory.Windows/AppPackages") `
-        -Recurse -Filter "AIMemory.Windows_0.1.5.0_x64.msix" |
+        -Recurse -Filter "AIMemory.Windows_0.1.6.0_x64.msix" |
         Sort-Object LastWriteTime -Descending |
         Select-Object -First 1
     if (-not $msix) {
@@ -58,7 +58,7 @@ try {
     }
 
     $output = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
-        Join-Path $root "release/0.1.5"
+        Join-Path $root "release/0.1.6"
     } else {
         [IO.Path]::GetFullPath($OutputDirectory)
     }
@@ -74,15 +74,15 @@ try {
         -p:IncludeNativeLibrariesForSelfExtract=true `
         -p:DebugType=None
 
-    $setup = Join-Path $publishDirectory "AI-Memory-0.1.5-Windows-x64-Setup.exe"
+    $setup = Join-Path $publishDirectory "AI-Memory-0.1.6-Windows-x64-Setup.exe"
     if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) {
         throw "Setup executable was not generated."
     }
-    $asset = Join-Path $output "AI-Memory-0.1.5-Windows-x64-Setup.exe"
+    $asset = Join-Path $output "AI-Memory-0.1.6-Windows-x64-Setup.exe"
     Copy-Item -LiteralPath $setup -Destination $asset -Force
     $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-    Set-Content -LiteralPath (Join-Path $output "AI-Memory-0.1.5-Windows-x64-Setup.exe.sha256") `
-        -Value "$hash  AI-Memory-0.1.5-Windows-x64-Setup.exe" `
+    Set-Content -LiteralPath (Join-Path $output "AI-Memory-0.1.6-Windows-x64-Setup.exe.sha256") `
+        -Value "$hash  AI-Memory-0.1.6-Windows-x64-Setup.exe" `
         -Encoding ascii
     Write-Host "Setup: $asset"
     Write-Host "SHA256: $hash"

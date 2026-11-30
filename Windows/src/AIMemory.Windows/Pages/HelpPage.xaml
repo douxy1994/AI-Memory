@@ -41,7 +41,10 @@
                            Style="{ThemeResource SectionTitleStyle}" />
 
                 <ListView x:Name="TopicList"
-                          SelectionMode="None">
+                          SelectionMode="None"
+                          ScrollViewer.VerticalScrollMode="Disabled"
+                          ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                          ItemContainerStyle="{ThemeResource CardListViewItemStyle}">
                     <ListView.ItemTemplate>
                         <DataTemplate>
                             <Border Style="{ThemeResource CardStyle}"
@@ -103,6 +106,9 @@
                 </Border>
 
                 <Expander x:Uid="HelpDiagnostics"
+                          HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Stretch"
+                          Margin="0,0,0,56"
                           Header="高级排障">
                     <Border Style="{ThemeResource CardStyle}"
                             Margin="0,10,0,0">
@@ -154,6 +160,10 @@
         <InfoBar x:Name="Feedback"
                  Grid.RowSpan="3"
                  VerticalAlignment="Bottom"
+                 Margin="0,0,64,0"
+                 Background="{ThemeResource SolidSurfaceBrush}"
+                 BorderBrush="{ThemeResource SolidBorderBrush}"
+                 BorderThickness="1"
                  IsOpen="False"
                  IsClosable="True" />
     </Grid>

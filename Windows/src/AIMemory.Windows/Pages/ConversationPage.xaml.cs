@@ -177,9 +177,14 @@ public sealed partial class ConversationPage : Page
 
     private void ApplyDetail(WebDavConversationDetail detail)
     {
-        TitleText.Text = string.IsNullOrWhiteSpace(detail.Summary)
+        var rawTitle = string.IsNullOrWhiteSpace(detail.Summary)
             ? LocalizationService.Get("UntitledConversation")
             : detail.Summary;
+        var singleLineTitle = string.Join(
+            " ",
+            rawTitle.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        TitleText.Text = singleLineTitle;
+        ToolTipService.SetToolTip(TitleText, rawTitle);
         var project = string.IsNullOrWhiteSpace(detail.ProjectDir)
             ? LocalizationService.Get("NotProvided")
             : detail.ProjectDir;
@@ -559,12 +564,38 @@ public sealed partial class ConversationPage : Page
             var service = new RecoveryService(_context.Window.Database);
             var checkpoint = await service.CreateCheckpointAsync(
                 _context.Conversation, messages.Count);
-            await service.CreateHandoffAsync(checkpoint, target.Id);
-            Show(
-                LocalizationService.Format(
-                    "HandoffCreated",
-                    target.Label),
-                InfoBarSeverity.Success);
+            var handoff = await service.CreateHandoffAsync(checkpoint, target.Id);
+            var (filePath, markdown) = await service.ExportHandoffMarkdownAsync(
+                handoff,
+                projectDirectory: _detail?.ProjectDir ?? _context.Conversation.ProjectPath,
+                resumeCommand: _detail?.ResumeCommand ?? checkpoint.ResumeCommand);
+
+            var outcome = await HandoffDialogHelper.ShowAsync(
+                XamlRoot,
+                LocalizationService.Format("HandoffCreatedTitle", target.Label),
+                handoff,
+                filePath,
+                markdown);
+            if (outcome == HandoffDialogOutcome.Copied)
+            {
+                Show(
+                    LocalizationService.Get("HandoffCopied"),
+                    InfoBarSeverity.Success);
+            }
+            else if (outcome == HandoffDialogOutcome.OpenedLocation)
+            {
+                Show(
+                    LocalizationService.Get("HandoffLocationOpened"),
+                    InfoBarSeverity.Success);
+            }
+            else
+            {
+                Show(
+                    LocalizationService.Format(
+                        "HandoffCreated",
+                        target.Label),
+                    InfoBarSeverity.Success);
+            }
         }
         catch (Exception exception)
         {
